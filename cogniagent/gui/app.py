@@ -104,6 +104,8 @@ agent_status = {
         "enable_recording": False,
         "memory_enabled": False,
         "model_type": "local",
+        "cloud_base_url": "",
+        "use_cloud_planner": False,
         "api_key": ""
     },
     "critic_review": {
@@ -532,11 +534,15 @@ def execute_agent_task(task, run_policy=None):
         rec_thread.start()
     
     try:
+        from cogniagent.gui.control_plane import resolve_provider_api_key
         model_type = agent_status["settings"].get("model_type", "local")
         config.llm.model_type = model_type
         config.llm.model = agent_status["settings"]["model_path"]
         config.llm.temperature = agent_status["settings"]["temperature"]
-        config.llm.api_key = agent_status["settings"].get("api_key", "")
+        resolved_key, _ = resolve_provider_api_key(model_type, agent_status["settings"].get("api_key", ""))
+        config.llm.api_key = resolved_key
+        config.llm.cloud_base_url = agent_status["settings"].get("cloud_base_url", "")
+        config.llm.use_cloud_planner = bool(agent_status["settings"].get("use_cloud_planner", False))
         config.llm.planner_model = agent_status["settings"].get("planner_model_path", config.llm.planner_model)
         config.memory.enabled = bool(agent_status["settings"].get("memory_enabled", False))
         try:

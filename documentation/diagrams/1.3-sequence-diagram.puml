@@ -1,0 +1,146 @@
+@startuml
+title 1.3 Sequence Diagram - Reviewed Desktop Task Execution
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #475569
+  LifeLineBorderColor #334155
+  LifeLineBackgroundColor #F8FAFC
+  ParticipantBorderColor #334155
+  ParticipantBackgroundColor #F8FAFC
+  ActorBorderColor #334155
+  ActorBackgroundColor #FFFFFF
+}
+
+actor Operator
+boundary "Command Center\nPWA / Electron" as UI
+control "WebUIRequestHandler\nHTTP :8000" as API
+control "Planner Orchestrator\nserver_manager" as PlannerMgr
+entity "Planner llama.cpp\nHTTP :8090" as Planner
+database "Chat JSON, profile,\nrecall and skill stores" as Store
+control "Execution Worker\ngui.app" as Worker
+control "CogniAgent" as Agent
+control "VLMEngine" as VLM
+entity "VLA Provider\nlocal :8089 or cloud" as VLAModel
+control "ActionRouter" as Router
+entity "Windows Desktop\nand Applications" as Desktop
+control "ScreenVerifier" as Verifier
+entity "Windows Notification\nCenter" as Notification
+
+Operator -> UI : Submit desktop request
+UI -> API : POST /api/chat {message, chat_id}
+API -> API : authorize() + validate_chat_message()
+API -> Store : save chat(status=planning) + audit
+API -->> UI : 202 Planner started
+API -> PlannerMgr : _plan_in_background(chat_id, message)
+activate PlannerMgr
+opt conversation memory enabled
+  PlannerMgr -> Store : index_message() + search_context()
+end
+PlannerMgr -> Store : learn_from_message() + get_planner_context()
+opt direct tool intent contributes context
+  PlannerMgr -> PlannerMgr : file search / webpage read / notification
+end
+PlannerMgr -> Planner : POST /v1/chat/completions
+Planner -->> PlannerMgr : conversational text or desktop-plan
+PlannerMgr -> PlannerMgr : sanitize + parse_agentic_plan()
+PlannerMgr -> Store : append response; save reviewed_plan\nstatus=plan_created
+deactivate PlannerMgr
+
+loop status polling
+  UI -> API : GET /api/status
+  API -> Store : load active chat
+  API -->> UI : plan, risk, chat and execution state
+end
+
+Operator -> UI : Review plan and click Run
+UI -> API : POST /api/confirm\n{stored task, approved, risk acknowledgement}
+API -> Store : reload plan and safety policy
+API -> API : verify unchanged plan + assess_task_risk()
+alt approval/risk/key requirement missing
+  API -->> UI : 409/428 rejection
+else approved
+  API -> Worker : start_agent_task(execution_prompt, policy)
+  API -> Store : status=running + audit
+  API -->> UI : 202 Run started
+end
+
+activate Worker
+Worker -> Worker : apply settings; ensure local VLA if selected
+Worker -> Desktop : launch capture-protected overlay
+Worker -> Agent : CogniAgent(); run_task(prompt, max_steps)
+activate Agent
+Agent -> Store : match skill; read profile; optional episodic recall
+
+loop each bounded action step
+  Agent -> VLM : reason(active_task_prompt, messages)
+  activate VLM
+  VLM -> Desktop : capture_screen() via MSS\n(fallback ImageGrab)
+  Desktop -->> VLM : current screenshot + dimensions/origin
+  VLM -> VLAModel : chat completion with JPEG, context,\nand native tool schemas
+  alt invalid/truncated action on first attempt
+    VLAModel -->> VLM : invalid or incomplete output
+    VLM -> VLAModel : one corrective retry
+  end
+  VLAModel -->> VLM : validated tool call
+  VLM -->> Agent : parsed action + before-screen
+  deactivate VLM
+
+  Agent -> Agent : structural review, repeat/cycle checks,\nrisk assessment
+  alt risky action in supervised mode or model asks for HITL
+    Agent -> Worker : on_status_change(hitl, question)
+    Worker -> Store : persist HITL execution snapshot
+    UI -> API : GET /api/status
+    API -->> UI : HITL question
+    Operator -> UI : Approval, denial, OTP or instruction
+    UI -> API : POST /api/hitl_submit {response}
+    API -> Worker : set hitl_event / response
+    Worker -->> Agent : response
+  end
+
+  alt action allowed and not a blocked repeat
+    Agent -> Router : execute_vlm_action(action, dimensions)
+    Router -> Desktop : SendInput / focus / scroll / wait
+    Desktop -->> Router : focus/window result
+    Router -->> Agent : success, detail, is_done
+  else denied, unsafe or repeated
+    Agent -> Agent : synthesize failed execution result
+  end
+
+  Agent -> VLM : capture_screen(for_vlm=false)
+  VLM -> Desktop : capture after-screen
+  Desktop -->> VLM : after-screen
+  VLM -->> Agent : image
+  Agent -> Verifier : compute_screen_diff(before, after)\n+ detect_failure(action, result)
+  Verifier -->> Agent : verified or failure reason
+
+  alt verified progress
+    Agent -> Agent : record progress and action evidence
+  else failed/unverified
+    Agent -> Agent : append tool failure; block signature; re-plan
+  end
+  Agent -> Store : add Episode with success flag (if enabled)
+  Agent -> Worker : on_step_complete(step snapshot)
+  Worker -> Store : persist_chat_execution()
+end
+
+Agent -->> Worker : {status, steps, terminal_reason, timing}
+deactivate Agent
+Worker -> Worker : synthesize_task_summary(evidence)
+alt planner endpoint :8090 responds
+  Worker -> Planner : POST concise summary request
+  Planner -->> Worker : grounded final response
+else planner unavailable and local VLA responds
+  Worker -> VLAModel : POST concise summary request to :8089
+  VLAModel -->> Worker : grounded final response
+else neither model responds
+  Worker -> Worker : deterministic evidence-based summary
+end
+Worker -> Store : save run result, metrics, execution snapshot;\nlearn successful profile habits
+Worker -> Notification : show completion/attention toast
+deactivate Worker
+UI -> API : GET /api/status
+API -->> UI : terminal status + assistant summary
+UI -->> Operator : Display result
+@enduml

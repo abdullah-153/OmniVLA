@@ -1,0 +1,97 @@
+@startuml
+title 1.1 Use Case Diagram - OmniVLA
+left to right direction
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam usecase {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #475569
+}
+
+actor "Local Operator" as Local
+actor "Paired LAN Operator" as Remote
+actor "Planner LLM\n(local llama.cpp :8090)" as Planner
+actor "VLA Provider\n(local :8089 or cloud)" as VLA
+actor "Windows Desktop\nand Applications" as Desktop
+actor "Search, Web and\nLocal File Services" as Tools
+actor "Windows Notification\nCenter" as Notify
+
+rectangle "OmniVLA System" {
+  usecase "Submit a request" as UC_Request
+  usecase "Receive a direct answer\nor background lookup" as UC_Direct
+  usecase "Prepare or select a\nreviewed desktop plan" as UC_Plan
+  usecase "Review and approve plan" as UC_Approve
+  usecase "Assess task risk\nand policy" as UC_Risk
+  usecase "Acknowledge\nhigh-impact intent" as UC_Ack
+  usecase "Execute desktop task" as UC_Execute
+  usecase "Observe current screen" as UC_Observe
+  usecase "Choose one\nvalidated action" as UC_Choose
+  usecase "Apply native\nWin32 input" as UC_Input
+  usecase "Verify visible outcome" as UC_Verify
+  usecase "Provide intervention or\napprove a risky action" as UC_HITL
+  usecase "Pause, resume or stop" as UC_Supervise
+  usecase "Continue after\nstep limit" as UC_Continue
+  usecase "Use matching skill\nguidance" as UC_SkillUse
+  usecase "Manage chats and retry\na reviewed run" as UC_Chats
+  usecase "Manage skills" as UC_Skills
+  usecase "Generate a skill from\ngoal/current screen" as UC_GenerateSkill
+  usecase "Record and compile a\nhuman demonstration" as UC_Demonstrate
+  usecase "Configure runtime, safety,\nprofile and local memory" as UC_Settings
+  usecase "Persist execution state,\nmetrics and memories" as UC_Persist
+  usecase "Report completion" as UC_Report
+}
+
+Local --> UC_Request
+Local --> UC_Approve
+Local --> UC_HITL
+Local --> UC_Supervise
+Local --> UC_Chats
+Local --> UC_Skills
+Local --> UC_Settings
+
+Remote --> UC_Request
+Remote --> UC_Approve
+Remote --> UC_HITL
+Remote --> UC_Supervise
+Remote --> UC_Chats
+
+UC_Direct ..> UC_Request : <<extend>>\n[informational/tool request]
+UC_Plan ..> UC_Request : <<extend>>\n[desktop action required]
+UC_Plan --> Planner
+UC_Direct --> Planner
+UC_Direct --> Tools
+
+UC_Approve ..> UC_Plan : <<include>>
+UC_Approve ..> UC_Risk : <<include>>
+UC_Ack ..> UC_Approve : <<extend>>\n[high-impact intent]
+
+UC_Execute ..> UC_Approve : <<include>>
+UC_Execute ..> UC_Observe : <<include>>
+UC_Execute ..> UC_Choose : <<include>>
+UC_Execute ..> UC_Input : <<include>>
+UC_Execute ..> UC_Verify : <<include>>
+UC_Execute ..> UC_Persist : <<include>>
+UC_Execute ..> UC_Report : <<include>>
+
+UC_SkillUse ..> UC_Choose : <<extend>>\n[matching skill]
+UC_HITL ..> UC_Execute : <<extend>>\n[model request or risky action]
+UC_Continue ..> UC_Execute : <<extend>>\n[step budget exhausted]
+UC_GenerateSkill ..> UC_Skills : <<extend>>
+UC_Demonstrate ..> UC_Skills : <<extend>>
+
+UC_Choose --> VLA
+UC_Observe --> Desktop
+UC_Input --> Desktop
+UC_Verify --> Desktop
+UC_Report --> Notify
+
+note bottom of Remote
+  Remote mutations require a valid pairing token;
+  remote control must also be enabled. Skill,
+  settings, memory-clear and shutdown routes stay local-only.
+end note
+@enduml

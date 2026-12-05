@@ -1,0 +1,83 @@
+@startuml
+title OmniVLA Activity Diagram
+
+skinparam dpi 180
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam nodesep 50
+skinparam ranksep 28
+skinparam padding 10
+
+<style>
+activityDiagram {
+  activity {
+    BackgroundColor #FFFFFF
+    BorderColor #1E293B
+    Padding 12
+    Margin 10
+    MinimumWidth 260
+  }
+  diamond {
+    BackgroundColor #F8FAFC
+    BorderColor #1E293B
+    Padding 6
+    Margin 10
+  }
+  partition {
+    BackgroundColor #FFFFFF
+    BorderColor #1E293B
+    Padding 28
+    Margin 16
+  }
+  arrow {
+    LineColor #1E293B
+  }
+}
+</style>
+
+start
+
+:User enters task request in Desktop App;
+:CPU Planner analyzes request (using local memory);
+
+if (Desktop automation needed?) then (no)
+  :Display direct answer to User;
+  stop
+else (yes)
+  :Generate execution plan & check risks;
+endif
+
+if (User approves plan?) then (no)
+  :Cancel request;
+  stop
+else (yes)
+endif
+
+:Load matched skill & past runs;
+
+partition "Iterative Execution Loop" {
+  repeat
+    :Capture desktop screenshot;
+    :GPU Vision Model proposes next action;
+
+    if (Risky action or unclear screen?) then (yes)
+      :Ask User for approval / guidance (HITL)\nand wait for response;
+    else (no)
+    endif
+
+    :Execute action via Windows API;
+    :Verify screen change after action;
+  repeat while (Task done or step limit reached?) is (no) not (yes)
+}
+
+if (Task completed?) then (yes)
+  :Verify final completion & save summary;
+else (no)
+  :Mark failed & save recovery checkpoint;
+endif
+
+:Display final result to User;
+stop
+@enduml

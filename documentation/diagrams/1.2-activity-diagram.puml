@@ -1,0 +1,212 @@
+@startuml
+title 1.2 Activity Diagram - Primary Request-to-Execution Workflow (Verified Codebase)
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #475569
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+
+start
+
+partition "Operator / Command Center" {
+  :Enter request;
+}
+
+partition "HTTP Control Plane" {
+  :Authorize request and validate JSON;
+  :Persist user message in SQLite and mark chat planning;
+  :Start one background planner thread;
+}
+
+partition "Planner Pipeline" {
+  if (Conversation recall enabled?) then (yes)
+    :Redact/index message in SQLite FTS5;
+    :Retrieve relevant messages from other chats;
+  endif
+  :Learn profile facts/preferences from message;
+  :Assemble bounded planner context within token budget;
+  :Start/check local CPU planner on :8090;
+  :Run planner (with up to 3 bounded tool calls:\nlocal files, web search/read, notifications);
+  if (Planner cancelled by operator?) then (yes)
+    :Persist stopped/idle state;
+    stop
+  endif
+  :Sanitize response and parse for desktop plan;
+}
+
+if (Desktop plan found?) then (no)
+  partition "HTTP Control Plane" {
+    :Persist assistant answer and tool/context receipts;
+    :Mark chat idle;
+  }
+  partition "Operator / Command Center" {
+    :Display direct answer;
+  }
+  stop
+else (yes)
+  partition "HTTP Control Plane" {
+    :Persist reviewed_plan (steps, criteria, budget) and mark plan_created;
+  }
+endif
+
+partition "Operator / Command Center" {
+  :Review plan, expected output and risk details;
+  if (Approve plan?) then (no)
+    :Leave plan pending or submit a new request;
+    stop
+  endif
+}
+
+partition "HTTP Control Plane" {
+  :Re-read stored plan and reject substitutions;
+  :Assess task risk and active safety policy;
+  if (High-impact intent?) then (yes)
+    if (Explicit acknowledgement present?) then (no)
+      :Return 428 with risk reasons;
+      stop
+    endif
+  endif
+  if (Cloud VLA selected without runtime API key?) then (yes)
+    :Return 428 and reject run configuration;
+    stop
+  endif
+  :Start the single execution worker;
+  :Persist running state and audit event;
+}
+
+partition "Execution Worker" {
+  :Apply runtime settings;
+  if (Local VLA selected?) then (yes)
+    :Ensure CUDA runtime and llama.cpp VLA :8089 are healthy;
+    if (VLA unavailable?) then (yes)
+      :Mark run error;
+      stop
+    endif
+  endif
+  :Start capture-protected Electron overlay;
+  :Construct CogniAgent;
+  :Inject matched Markdown skill, profile context\nand optional successful episodic recall;
+}
+
+while (Run has not terminated?) is (continue)
+  partition "CogniAgent" {
+    if (Paused?) then (yes)
+      :Wait at action boundary;
+    endif
+    if (Stop requested?) then (yes)
+      :Persist stopped state and recovery checkpoint;
+      stop
+    endif
+  }
+
+  partition "Perception / VLA" {
+    :Capture current monitor with MSS;
+    if (MSS capture fails?) then (yes)
+      :Retry with PIL ImageGrab / desktop re-attach;
+    endif
+    :Encode bounded JPEG and compact old context;
+    :Request exactly one native tool call;
+    if (Valid Pydantic action?) then (no)
+      :Retry model once with corrective instruction;
+      if (First step failed or two consecutive model failures?) then (yes)
+        :Stop safely with model error;
+        stop
+      endif
+    endif
+  }
+
+  partition "Policy / Execution" {
+    :Perform structural review and compute action signature;
+    if (hitl_intervention requested by VLM?) then (yes)
+      :Pause and ask operator for clarification;
+      :Append operator response to model context;
+    elseif (Risky action in supervised mode?) then (yes)
+      :Ask operator for approval / OTP;
+      if (Explicit response allows action?) then (no)
+        :Create failed tool observation;
+      else (yes)
+        :Replace OTP text with operator response when applicable;
+        :Restore observed window focus;
+        if (Pre-dispatch screen/focus still matches?) then (yes)
+          :Route validated action through ActionRouter & Win32 SendInput;
+        else (no)
+          :Withhold input and request fresh observation;
+        endif
+      endif
+    elseif (Repeated failed or cyclic action?) then (yes)
+      :Block action and request a different recovery;
+    elseif (terminate action?) then (yes)
+      if (Required action evidence met and no unresolved failure?) then (yes)
+        :Run independent final visual completion check\non fresh screenshot against success criteria;
+        if (Visual evidence verified?) then (yes)
+          :Set terminal success (visual evidence);
+        else (no)
+          :Ask operator to confirm completion;
+          :Set terminal success or failure from operator decision;
+        endif
+      else (no)
+        :Block premature completion;
+      endif
+    else (normal action)
+      if (Pre-dispatch screen/focus still matches?) then (yes)
+        :Route validated action through native Win32 input\n(with corner failsafe check);
+      else (no)
+        :Withhold input and request fresh observation;
+      endif
+    endif
+  }
+
+  partition "Verification / Memory" {
+    :Capture after-screen;
+    :Compute bounded visual difference;
+    if (Execution failed or no verified effect?) then (yes)
+      :Append failure result to model context;
+      :Remember failed signature;
+      if (Three consecutive failures?) then (yes)
+        :Add explicit recovery instruction;
+      endif
+    else (no)
+      :Record verified progress and action evidence;
+    endif
+    :Store redacted episode in ChromaDB when memory is enabled;
+    :Persist bounded step snapshot to transactional SQLite store;
+  }
+
+  partition "CogniAgent" {
+    if (Result is terminal (is_done)?) then (yes)
+      break
+    endif
+
+    if (Planner step budget exhausted?) then (yes)
+      :Mark run failed (revised reviewed plan required);
+      break
+    endif
+  }
+endwhile (terminal)
+
+partition "Execution Worker" {
+  if (Matched skill was used?) then (yes)
+    :Record skill outcome in SQLite (.outcomes.sqlite3);
+  endif
+  if (Run succeeded?) then (yes)
+    :Store successful trajectory in ChromaDB when enabled;
+    :Learn successful profile habits;
+  else (failed / stopped)
+    :Save bounded recovery checkpoint for fresh recovery planning;
+  endif
+  :Synthesize grounded user-facing summary;
+  :Persist final result, snapshot and content-free metrics in SQLite;
+  :Send Windows toast notification;
+}
+
+partition "Operator / Command Center" {
+  :Display final status, evidence and summary;
+}
+
+stop
+@enduml

@@ -1,0 +1,133 @@
+@startuml
+title OmniVLA - Database & Local Data-Storage Diagram (Polyglot Persistence)
+
+skinparam dpi 180
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam linetype ortho
+skinparam nodesep 30
+skinparam ranksep 30
+
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+}
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #1E293B
+}
+skinparam ArrowColor #1E293B
+
+package "1. App State (chats_db.sqlite3 - SQLite)" {
+  entity "snapshots" as Snapshots {
+    * id : INTEGER <<PK>>
+    --
+    payload : TEXT (JSON)
+  }
+
+  entity "Chat (inside payload)" as Chat {
+    * id : TEXT <<logical PK>>
+    --
+    title : TEXT
+    status : TEXT
+    intent : TEXT
+    reviewed_plan : TEXT
+    chat_history : Message[]
+    execution : ExecutionSnapshot
+    recovery : Checkpoint?
+    run_metrics : Metrics?
+  }
+
+  entity "Settings & SafetyPolicy" as Settings {
+    model_path : TEXT
+    planner_model_path : TEXT
+    memory_enabled : BOOL
+    safety_mode : TEXT
+    require_plan_approval : BOOL
+    remote_control_enabled : BOOL
+  }
+}
+
+package "2. Chat Recall (chat_recall.sqlite3 - SQLite FTS5)" {
+  entity "messages <<FTS5>>" as FTSMessages {
+    * rowid : INTEGER <<PK>>
+    --
+    chat_id : TEXT <<logical FK>>
+    role : TEXT
+    content : TEXT (redacted)
+    created_at : REAL
+  }
+}
+
+package "3. Episodic Memory (ChromaDB Vector Store)" {
+  entity "episodes <<collection>>" as Episodes {
+    * id : TEXT <<PK>>
+    --
+    document : TEXT
+    embedding : VECTOR
+    task : TEXT
+    action_type : TEXT
+    success : BOOL
+    timestamp : REAL
+  }
+
+  entity "trajectories <<collection>>" as Trajectories {
+    * id : TEXT <<PK>>
+    --
+    document : TEXT
+    embedding : VECTOR
+    task : TEXT
+    success : BOOL
+    total_time_ms : INT
+    episodes_count : INT
+  }
+}
+
+package "4. User Profile (user_profile.json)" {
+  entity "UserProfile" as Profile {
+    * version : INT
+    --
+    user_name : TEXT
+    preferences : JSON
+    scoped_preferences : JSON[]
+    entities : JSON[]
+    relations : JSON[]
+    facts : TEXT[]
+    last_updated : REAL
+  }
+}
+
+package "5. Skill Library (skills/ + .outcomes.sqlite3)" {
+  entity "Skill (SKILL.md)" as Skill {
+    * name : TEXT <<PK>>
+    --
+    title : TEXT
+    description : TEXT
+    triggers : TEXT[]
+    parameters : YAML[]
+    strategy : MARKDOWN
+    revisions : .history/<sha256>.md
+  }
+
+  entity "outcomes <<SQLite>>" as Outcomes {
+    * run_id : TEXT <<PK>>
+    --
+    name : TEXT <<logical FK>>
+    revision : TEXT (sha256)
+    success : INT
+    duration_ms : INT
+    steps : INT
+    verification : TEXT
+    recorded_at : INT
+  }
+}
+
+Snapshots ||--o{ Chat : contains
+Snapshots ||--|| Settings : stores
+FTSMessages }o..|| Chat : chat_id
+Trajectories ||..o{ Episodes : summarizes
+Outcomes }o..|| Skill : name + revision
+
+@enduml

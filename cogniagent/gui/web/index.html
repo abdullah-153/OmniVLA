@@ -417,6 +417,43 @@
         <section class="workspace-view utility-view" data-workspace-view="settings" aria-labelledby="settings-title">
           <header class="utility-header"><div><button class="icon-button back-to-chat" type="button" aria-label="Back to chat"><svg><use href="#i-back" /></svg></button><h1 id="settings-title">Settings</h1></div></header>
           <form class="settings-form" id="settings-form">
+            <section class="settings-section" id="model-provider-settings">
+              <div><h2>Model &amp; Cloud Provider</h2><p>Run on-device or connect to cloud vision and language models. API keys stay in memory for this session only.</p></div>
+              <div class="settings-fields">
+                <label class="select-field">
+                  <span>Inference provider</span>
+                  <div class="select-wrap">
+                    <select id="model-type"></select>
+                    <svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </div>
+                </label>
+                <label class="select-field">
+                  <span id="model-path-label">Model path or identifier</span>
+                  <input id="model-path" type="text" maxlength="512" autocomplete="off" placeholder="Select a preset or enter a model identifier" />
+                </label>
+                <div class="model-presets" id="model-preset-chips" hidden></div>
+                <div class="cloud-provider-fields" id="cloud-provider-fields" hidden>
+                  <label class="select-field">
+                    <span>API key (session only)</span>
+                    <input id="provider-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Paste provider token or API key" />
+                    <small class="field-hint" id="api-key-status">API keys are kept in memory only and never written to disk.</small>
+                  </label>
+                  <label class="select-field">
+                    <span>Custom endpoint URL (optional)</span>
+                    <input id="cloud-base-url" type="url" maxlength="512" autocomplete="off" placeholder="Default provider endpoint" />
+                    <small class="field-hint">Leave blank to use the provider default, or enter a dedicated inference endpoint URL.</small>
+                  </label>
+                  <label class="toggle-row" id="cloud-planner-wrap">
+                    <span><strong>Use cloud model for chat &amp; planning</strong><small>Route chat and desktop planning through the selected cloud provider instead of the local planner.</small></span>
+                    <input id="use-cloud-planner" type="checkbox" />
+                  </label>
+                  <div class="provider-test-row">
+                    <button class="secondary-button" id="test-provider-btn" type="button">Test connection</button>
+                    <span class="provider-test-status" id="provider-test-status" role="status"></span>
+                  </div>
+                </div>
+              </div>
+            </section>
             <section class="settings-section"><div><h2>Execution</h2><p>Choose when tasks may begin and keep them bounded.</p></div><div class="settings-fields"><label class="select-field"><span>Before a task starts</span><div class="select-wrap"><select id="safety-mode"><option value="supervised">Review the plan</option><option value="autonomous">Start immediately</option></select><svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg></div></label><label class="toggle-row"><span><strong>Require plan approval</strong><small>Review every plan before the first action.</small></span><input id="require-plan-approval" type="checkbox" /></label></div></section>
             <section class="settings-section"><div><h2>Privacy</h2><p>Choose what this device keeps after a task finishes.</p></div><div class="settings-fields"><label class="toggle-row"><span><strong>Conversation recall</strong><small>Use redacted local history to help with later chats.</small></span><input id="memory-enabled" type="checkbox" /></label><label class="toggle-row"><span><strong>Record execution video</strong><small>Save a local video of each task. Off by default.</small></span><input id="enable-recording" type="checkbox" /></label><button class="danger-button" id="clear-memory" type="button">Clear conversation recall</button></div></section>
             <section class="settings-section">

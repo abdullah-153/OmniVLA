@@ -382,6 +382,18 @@ body.execution-closed .execution-panel { opacity: 0; pointer-events: none; trans
 .profile-facts-section { display: grid; gap: 8px; margin-top: 4px; }
 .profile-facts-label { font-size: 11px; font-weight: 550; color: var(--muted); }
 .profile-facts-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 180px; overflow-y: auto; }
+.cloud-provider-fields { display: grid; gap: 16px; }
+.cloud-provider-fields[hidden] { display: none; }
+.field-hint { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.model-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.model-presets[hidden] { display: none; }
+.model-preset-chip { padding: 5px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--paper); color: var(--ink); font-size: 11px; cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
+.model-preset-chip:hover { border-color: var(--ink); }
+.model-preset-chip.is-selected { border-color: var(--ink); background: var(--ink); color: #fff; }
+.provider-test-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.provider-test-status { font-size: 11px; color: var(--muted); }
+.provider-test-status.is-ok { color: #166534; }
+.provider-test-status.is-error { color: var(--danger); }
 .profile-fact-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--ink); }
 .profile-fact-item span { flex: 1; min-width: 0; line-height: 1.35; }
 .profile-fact-del { width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; transition: all 120ms ease; }

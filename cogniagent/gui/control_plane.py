@@ -22,11 +22,95 @@ MAX_TASK_CHARACTERS = 12_000
 MAX_HITL_CHARACTERS = 2_000
 MAX_API_KEY_CHARACTERS = 1_024
 MAX_MODEL_PATH_CHARACTERS = 512
+MAX_BASE_URL_CHARACTERS = 512
 MAX_AUDIT_EVENTS = 120
 MAX_SKILL_MARKDOWN_CHARACTERS = 48_000
 
-ALLOWED_MODEL_TYPES = {"local", "openai", "anthropic"}
+ALLOWED_MODEL_TYPES = {"local", "huggingface", "holo_cloud", "openai", "anthropic"}
 ALLOWED_SAFETY_MODES = {"supervised", "autonomous"}
+
+PROVIDER_SPECS: dict[str, dict[str, Any]] = {
+    "local": {
+        "label": "Local (GGUF)",
+        "default_base_url": "http://127.0.0.1:8089/v1",
+        "default_model": "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf",
+        "preset_models": [],
+        "env_vars": (),
+        "supports_cloud_planner": False,
+    },
+    "holo_cloud": {
+        "label": "Holo Native Cloud (H Company)",
+        "default_base_url": "https://api.hcompany.ai/v1",
+        "default_model": "holo4-35b-a3b",
+        "preset_models": [
+            "holo4-35b-a3b",
+            "holo4-27b",
+            "holo3-1-35b-a3b",
+        ],
+        "env_vars": ("HAI_API_KEY", "HOLO_API_KEY"),
+        "supports_cloud_planner": True,
+    },
+    "huggingface": {
+        "label": "Hugging Face Cloud",
+        "default_base_url": "https://router.huggingface.co/v1",
+        "default_model": "Qwen/Qwen2.5-VL-72B-Instruct",
+        "preset_models": [
+            "Qwen/Qwen2.5-VL-72B-Instruct",
+            "Qwen/Qwen2.5-VL-7B-Instruct",
+            "Hcompany/Holo1.5-7B",
+            "meta-llama/Llama-3.2-11B-Vision-Instruct",
+        ],
+        "env_vars": ("HF_TOKEN", "HUGGINGFACE_API_KEY"),
+        "supports_cloud_planner": True,
+    },
+    "openai": {
+        "label": "OpenAI Cloud",
+        "default_base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o",
+        "preset_models": ["gpt-4o", "gpt-4o-mini"],
+        "env_vars": ("OPENAI_API_KEY",),
+        "supports_cloud_planner": True,
+    },
+    "anthropic": {
+        "label": "Anthropic Cloud",
+        "default_base_url": "https://api.anthropic.com/v1/messages",
+        "default_model": "claude-sonnet-4-20250514",
+        "preset_models": ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
+        "env_vars": ("ANTHROPIC_API_KEY",),
+        "supports_cloud_planner": False,
+    },
+}
+
+
+def resolve_provider_api_key(model_type: str, runtime_api_key: str = "") -> tuple[str, str]:
+    """Return (api_key, source) where source is 'runtime', 'environment', or 'none'."""
+    key = str(runtime_api_key or "").strip()
+    if key:
+        return key, "runtime"
+    spec = PROVIDER_SPECS.get(str(model_type or "").lower(), {})
+    for env_var in spec.get("env_vars", ()):
+        env_val = os.environ.get(env_var, "").strip()
+        if env_val:
+            return env_val, "environment"
+    return "", "none"
+
+
+def validate_cloud_base_url(value: Any) -> str:
+    """Validate an optional custom cloud API base URL."""
+    url = _require_text(value, "cloud base URL", MAX_BASE_URL_CHARACTERS, allow_empty=True)
+    if not url:
+        return ""
+    if any(ch in url for ch in ("\r", "\n", "\t", " ")):
+        raise RequestValidationError("cloud base URL cannot contain whitespace.")
+    lowered = url.lower()
+    if lowered.startswith("https://"):
+        host = lowered[len("https://"):].split("/", 1)[0].split(":", 1)[0]
+        if not host:
+            raise RequestValidationError("cloud base URL must include a hostname.")
+        return url.rstrip("/")
+    if lowered.startswith("http://127.0.0.1") or lowered.startswith("http://localhost"):
+        return url.rstrip("/")
+    raise RequestValidationError("cloud base URL must use https:// (or http://localhost for a local proxy).")
 
 
 class RequestValidationError(ValueError):
@@ -117,6 +201,8 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
         "enable_recording": current.get("enable_recording", False),
         "memory_enabled": current.get("memory_enabled", False),
         "model_type": current.get("model_type", "local"),
+        "cloud_base_url": current.get("cloud_base_url", ""),
+        "use_cloud_planner": current.get("use_cloud_planner", False),
     }
 
     model_type = settings["model_type"]
@@ -125,6 +211,19 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
         if model_type not in ALLOWED_MODEL_TYPES:
             raise RequestValidationError("model type is not supported.")
         settings["model_type"] = model_type
+
+    if "cloud_base_url" in payload:
+        settings["cloud_base_url"] = validate_cloud_base_url(payload["cloud_base_url"])
+    elif model_type == "local":
+        settings["cloud_base_url"] = ""
+
+    if "use_cloud_planner" in payload:
+        use_cloud_planner = payload["use_cloud_planner"]
+        if not isinstance(use_cloud_planner, bool):
+            raise RequestValidationError("use cloud planner must be true or false.")
+        settings["use_cloud_planner"] = use_cloud_planner
+    if not PROVIDER_SPECS.get(model_type, {}).get("supports_cloud_planner", False):
+        settings["use_cloud_planner"] = False
 
     if "temperature" in payload:
         temperature = payload["temperature"]

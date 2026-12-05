@@ -1,0 +1,140 @@
+@startuml
+title 1.8 Core Design Patterns in OmniVLA (Chapter 6 OOSE)
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam class {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #475569
+}
+hide empty members
+
+' ============================================================
+' 1. Observer Pattern (Slides 19-21)
+' ============================================================
+package "1. Observer Pattern (Agent Execution & GUI)" {
+  interface AgentEventObserver <<interface>> <<Observer>> {
+    +on_status_change(status, message): None
+    +on_step_complete(step_data): None
+    +on_timing_update(timing): None
+  }
+
+  class GUIExecutionWorker <<ConcreteObserver>> {
+    +on_status_change(status, message): None
+    +on_step_complete(step_data): None
+    +on_timing_update(timing): None
+  }
+
+  class CogniAgent <<ConcreteObservable>> <<Facade>> {
+    +on_status_change: Callable
+    +on_step_complete: Callable
+    +on_timing_update: Callable
+    +run_task(task, max_steps): dict
+    -_notify(status, message): None
+  }
+
+  AgentEventObserver <|.. GUIExecutionWorker
+  CogniAgent "1" --> "0..*" AgentEventObserver : notifies >
+}
+
+' ============================================================
+' 2. Adapter Pattern (Slides 26-28)
+' ============================================================
+package "2. Adapter Pattern (Multi-Provider VLM Engine)" {
+  class VLMEngine <<Adapter>> {
+    +model_type: str
+    +endpoint: str
+    +reason(task, messages): dict
+    +verify_completion(task, expected, criteria): dict
+  }
+
+  class LlamaCppOpenAIClient <<Adaptee>> {
+    +chat_completions_create(messages, tools): Response
+  }
+
+  class AnthropicMessagesAPI <<Adaptee>> {
+    +post_v1_messages(headers, json_payload): Response
+  }
+
+  VLMEngine "1" --> "0..1" LlamaCppOpenAIClient : adapts >
+  VLMEngine "1" --> "0..1" AnthropicMessagesAPI : adapts >
+}
+
+' ============================================================
+' 3. Delegation Pattern (Slides 22-25)
+' ============================================================
+package "3. Delegation Pattern (Action Routing & OS Input)" {
+  class ActionRouter <<Delegator>> {
+    +execute_vlm_action(result, original_dims): dict
+    +resolve_click_coordinates(action, dims, origin): tuple
+    +assess_action_risk(action): dict
+  }
+
+  class Win32InputModule <<Delegate>> {
+    +click_at(x, y, button): bool
+    +type_text(text, interval): bool
+    +press_key(key): bool
+    +switch_to_window(title): bool
+  }
+
+  ActionRouter "1" --> "1" Win32InputModule : delegates OS input >
+}
+
+' ============================================================
+' 4. Facade Pattern (Slides 29-30)
+' ============================================================
+package "4. Façade Pattern (Planner Tool Gateway & Core Agent)" {
+  class PersonalToolGateway <<Facade>> {
+    +run(name, arguments): ToolResult
+  }
+
+  class BrowserSearchTool <<PackageClass1>> {
+    +search_web(query, max_results): str
+  }
+
+  class FileSearchTool <<PackageClass2>> {
+    +find_local_files(pattern, search_roots): list
+  }
+
+  class LocalTextSearchTool <<PackageClass3>> {
+    +search_local_text(query, roots): dict
+  }
+
+  class LocalFileReaderTool <<PackageClass4>> {
+    +read_bounded_local_file(path): dict
+  }
+
+  class WebReaderTool <<PackageClass5>> {
+    +read_webpage(url): dict
+  }
+
+  class ScreenVerifier <<PackageClass>> {
+    +compute_screen_diff(before, after): dict
+  }
+
+  class EpisodicMemory <<PackageClass>> {
+    +recall(goal, app_context): str
+    +store(episode): None
+  }
+
+  class SkillRegistry <<PackageClass>> {
+    +match_skill(task_prompt): tuple
+  }
+
+  PersonalToolGateway "1" --> "1" BrowserSearchTool
+  PersonalToolGateway "1" --> "1" FileSearchTool
+  PersonalToolGateway "1" --> "1" LocalTextSearchTool
+  PersonalToolGateway "1" --> "1" LocalFileReaderTool
+  PersonalToolGateway "1" --> "1" WebReaderTool
+
+  CogniAgent "1" *-- "1" VLMEngine
+  CogniAgent "1" *-- "1" ActionRouter
+  CogniAgent "1" *-- "1" ScreenVerifier
+  CogniAgent "1" *-- "1" EpisodicMemory
+  CogniAgent "1" *-- "1" SkillRegistry
+}
+
+@enduml

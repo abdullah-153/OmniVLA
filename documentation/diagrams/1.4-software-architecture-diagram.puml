@@ -1,0 +1,104 @@
+@startuml
+title OmniVLA - High-Level Software Architecture (Current Implementation)
+top to bottom direction
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam linetype ortho
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #475569
+skinparam ArrowThickness 1.2
+skinparam nodesep 28
+skinparam ranksep 30
+
+skinparam component {
+  BackgroundColor<<Core>> #EAF2FF
+  BorderColor<<Core>> #2563EB
+  BackgroundColor<<Supporting>> #FFF7E6
+  BorderColor<<Supporting>> #D97706
+  BackgroundColor<<External>> #F3F4F6
+  BorderColor<<External>> #4B5563
+}
+skinparam database {
+  BackgroundColor<<Supporting>> #FFF7E6
+  BorderColor<<Supporting>> #D97706
+}
+
+actor "User / Operator" as User
+
+package "Presentation" {
+  component "Operator Interface\nWeb/PWA Command Center + Electron Shell\nSubmit task • review plan • monitor/control run" as UI <<Core>>
+}
+
+package "Control and Intelligence" {
+  component "Backend & Control Plane\nHTTP API • sessions/pairing • lifecycle/state coordination" as API <<Core>>
+  component "Planning & Orchestration\nCPU planner • plan parsing • bounded tool coordination" as Planner <<Core>>
+  component "Context & Guidance Services\nPersonal/chat/episodic memory • skills\nBackground web/file/notification tools" as Context <<Supporting>>
+  component "Review & Safety Gate\nPlan approval • task/action risk checks\nHITL • pause • stop" as Safety <<Core>>
+  database "Local Persistence\nChat snapshots/checkpoints • profile/recall\nSkills/revisions/outcomes" as Store <<Supporting>>
+}
+
+package "Desktop Execution Loop" {
+  component "Agent Runtime\nExecution worker • bounded step loop\nprogress/result and recovery checkpoint" as Agent <<Core>>
+  component "Visual Perception & Verification\nScreenshot capture • VLA action selection\nafter-action and final outcome checks" as Vision <<Core>>
+  component "Action Routing & Native Input\nValidate action • map coordinates\nWin32 mouse/keyboard/window dispatch" as Action <<Core>>
+}
+
+component "Windows Desktop & Applications\nCurrent visible UI state" as Desktop <<External>>
+
+User --> UI : request / approval / intervention
+UI --> API : authenticated REST requests
+API --> Planner : validated request + history\nor recovery checkpoint
+Planner <--> Context : relevant guidance\nand bounded tool results
+Context <--> Store : retrieve / update
+Planner --> API : direct answer or candidate plan
+API --> UI : answer / reviewable plan / live status
+
+UI --> API : approve reviewed plan
+API --> Safety : plan + policy + approval
+Safety --> Agent : approved objective + plan\nbudget + success criteria
+Agent <--> Context : skill, profile and\nepisodic guidance/outcomes
+
+Agent --> Vision : objective + step history
+Desktop --> Vision : current / after-action screenshot
+Vision --> Agent : validated action or\nverification evidence
+Agent --> Safety : high-impact action or\nclarification request
+Safety --> API : intervention request
+API --> UI : approve / deny / respond
+UI --> API : intervention response
+API --> Safety : validated response
+Safety --> Agent : continue / block / user input
+
+Agent --> Action : approved structured action\n+ captured screen metadata
+Action --> Desktop : native mouse, keyboard\nand window input
+Action --> Agent : dispatch result
+
+Agent --> API : progress, final result\nand bounded checkpoint
+API <--> Store : transactional snapshots
+
+note right of Planner
+  A conversational/background-tool answer returns to the UI here.
+  Only a parsed desktop plan continues through review and execution.
+end note
+
+note right of Vision
+  Default: local Holo VLA service on GPU (:8089).
+  Optional configured path: OpenAI or Anthropic VLA.
+end note
+
+note bottom of Store
+  Failed or stopped runs retain a bounded checkpoint.
+  Retry sends that checkpoint back through Planning, then the
+  new plan follows the same Review & Safety Gate again.
+end note
+
+legend bottom left
+  |= Colour |= Meaning |
+  |<#EAF2FF> Blue | Core architecture |
+  |<#FFF7E6> Amber | Supporting capability / persistence |
+  |<#F3F4F6> Grey | External operating environment |
+endlegend
+@enduml

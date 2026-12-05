@@ -1,0 +1,180 @@
+@startuml
+allowmixing
+title 1.6 Data-Storage Diagram - Actual Persistent Stores
+left to right direction
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam entity {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #475569
+}
+skinparam database {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+}
+
+database "chats_db.json" as ChatsFile <<atomic JSON file>>
+entity "ChatDatabase" as ChatDatabase <<JSON root>> {
+  * active_chat_id : string <<logical ref Chat.id>>
+  --
+  chats : Chat[1..*]
+  settings : Settings
+  safety : SafetyPolicy
+  audit_events : AuditEvent[0..120]
+}
+entity "Chat" as Chat <<JSON object>> {
+  * id : token_hex string
+  --
+  title : string
+  status : string
+  intent : string
+  current_task : string
+  reviewed_plan : string?
+  created_at : epoch
+  updated_at : epoch
+}
+entity "ChatMessage" as ChatMessage <<embedded JSON>> {
+  * position : array index
+  --
+  role : user | assistant
+  content : string
+  kind : run_result?
+}
+entity "ExecutionSnapshot" as ExecutionSnapshot <<embedded JSON>> {
+  * owner : embedded in Chat (no stored chat_id)
+  --
+  status / phase : string
+  step / total_time_ms : int
+  current_action : string
+  hitl_question : string
+  paused : bool
+  steps : Step[0..60]
+  timing : object
+}
+entity "RunMetrics" as RunMetrics <<embedded JSON>> {
+  * owner : embedded in Chat (no stored chat_id)
+  --
+  status : string
+  finished_at / duration_ms : int
+  steps : int
+  phases : content-free timing stats
+  profile : engine + model basenames
+}
+entity "Settings" as Settings <<embedded JSON>> {
+  model_path / planner_model_path : string
+  temperature : float
+  max_steps : int
+  enable_recording : bool
+  memory_enabled : bool
+  model_type : local | openai | anthropic
+}
+entity "SafetyPolicy" as SafetyPolicy <<embedded JSON>> {
+  mode : supervised | autonomous
+  require_plan_approval : bool
+  remote_control_enabled : bool
+}
+entity "AuditEvent" as AuditEvent <<embedded JSON>> {
+  * id : token_hex string
+  --
+  timestamp : epoch
+  kind : string
+  message : bounded string
+}
+
+ChatsFile -- ChatDatabase : serializes
+ChatDatabase "1" *-- "1..*" Chat : chats
+Chat "1" *-- "0..200" ChatMessage : chat_history
+Chat "1" *-- "1" ExecutionSnapshot : execution
+Chat "1" o-- "0..1" RunMetrics : run_metrics
+ChatDatabase "1" *-- "1" Settings
+ChatDatabase "1" *-- "1" SafetyPolicy
+ChatDatabase "1" *-- "0..120" AuditEvent
+
+database "omnivla_memory_v2/chat_recall.sqlite3" as SQLite <<SQLite WAL + FTS5>>
+entity "messages" as FTSMessages <<FTS5 virtual table>> {
+  * rowid : implicit SQLite key
+  --
+  chat_id : string <<not enforced FK>>
+  role : string UNINDEXED
+  content : redacted text
+  created_at : real UNINDEXED
+}
+SQLite -- FTSMessages
+FTSMessages ..> Chat : logical chat_id only
+
+database "omnivla_memory_v2/\nChroma persistence" as Chroma <<ChromaDB>>
+entity "episodes" as Episodes <<collection>> {
+  * id : ep_<UUID>
+  --
+  document : app + goal + action + state
+  task / app / goal : metadata
+  action_type / action_args : metadata
+  action_method : metadata
+  success : metadata bool
+  timestamp : metadata float
+}
+entity "trajectories" as Trajectories <<collection>> {
+  * id : traj_<epoch_ms>
+  --
+  document : task
+  task / success : metadata
+  total_time_ms : metadata
+  app_sequence : JSON string
+  episodes_count : int
+}
+Chroma "1" *-- "0..*" Episodes
+Chroma "1" *-- "0..*" Trajectories
+Trajectories ..> Episodes : derived from completed run; no stored FK
+
+database "omnivla_memory_v2/user_profile.json" as ProfileFile <<atomic JSON file>>
+entity "UserProfile" as UserProfile <<JSON object>> {
+  * version : int
+  --
+  user_name : string
+  preferences : nested object
+  facts : string[]
+  workflow_anchors : nested object
+  last_updated : epoch
+}
+ProfileFile -- UserProfile : serializes
+
+database "skills/<skill-name>/SKILL.md" as SkillFiles <<Markdown + YAML frontmatter>>
+entity "SkillDefinition" as SkillRecord <<file record>> {
+  * name : slug / directory key
+  --
+  title / description / domain : string
+  triggers / tags : string[]
+  parameters : SkillParameter[]
+  strategy : Markdown section
+  visual_landmarks : Markdown section
+  failure_recovery : Markdown section
+}
+entity "SkillParameter" as SkillParameterRecord <<embedded YAML>> {
+  * name : slug within skill
+  --
+  description : string
+  type : string | number | boolean | choice
+  default_value : any
+  required : bool
+  choices : string[]
+}
+SkillFiles "1" -- "1" SkillRecord
+SkillRecord "1" *-- "0..*" SkillParameterRecord
+
+database "recordings/task_<timestamp>.mp4" as Recordings <<optional files>>
+database "logs/gui_server.log(.1-.3)" as Logs <<rotating operational files>>
+
+Chat ..> Recordings : optional run video; filename not stored as FK
+
+note bottom of Settings
+  Provider API keys are runtime-only and are explicitly
+  removed from persisted settings.
+end note
+
+note bottom of Chroma
+  ChromaDB is initialized only when episodic memory is enabled.
+  SQLite chat recall is also opt-in through memory_enabled.
+end note
+@enduml

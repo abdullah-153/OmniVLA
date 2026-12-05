@@ -377,6 +377,55 @@ def configured_output_tokens(value) -> int:
     return max(256, min(tokens, 512))
 
 
+def _parse_coord_numbers(value) -> list[int]:
+    """Extract bounded integer coordinate(s) from mildly malformed model strings like '527,' or '878, 795'."""
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, int):
+        return [value]
+    if isinstance(value, float):
+        return [int(round(value))]
+    if isinstance(value, str):
+        cleaned = value.strip().strip("[]()")
+        parts = [p.strip() for p in re.split(r"[\s,]+", cleaned) if p.strip()]
+        nums: list[int] = []
+        for part in parts[:2]:
+            if re.fullmatch(r"-?\d+(?:\.\d+)?", part):
+                nums.append(int(round(float(part))))
+            else:
+                return []
+        return nums
+    return []
+
+
+def _sanitize_tool_call_args(args: dict) -> dict:
+    """Normalize stringified or comma-suffixed numeric coordinates before strict Pydantic validation."""
+    if not isinstance(args, dict):
+        return args
+    out = dict(args)
+    for x_key, y_key in (("x", "y"), ("from_x", "from_y"), ("to_x", "to_y")):
+        if x_key in out and not isinstance(out[x_key], int):
+            nums = _parse_coord_numbers(out[x_key])
+            if len(nums) == 1:
+                out[x_key] = nums[0]
+            elif len(nums) == 2:
+                out[x_key] = nums[0]
+                if out.get(y_key) is None:
+                    out[y_key] = nums[1]
+        if y_key in out and out[y_key] is not None and not isinstance(out[y_key], int):
+            nums = _parse_coord_numbers(out[y_key])
+            if len(nums) == 1:
+                out[y_key] = nums[0]
+            elif len(nums) == 2 and x_key not in out:
+                out[y_key] = nums[1]
+    if "actions" in out and isinstance(out["actions"], list):
+        out["actions"] = [
+            _sanitize_tool_call_args(item) if isinstance(item, dict) else item
+            for item in out["actions"]
+        ]
+    return out
+
+
 def parse_native_tool_call(message) -> dict | None:
     """Normalize provider-native function call(s) through the same schema."""
     tool_calls = getattr(message, "tool_calls", None)
@@ -402,7 +451,7 @@ def parse_native_tool_call(message) -> dict | None:
             except (TypeError, json.JSONDecodeError):
                 continue
             if isinstance(parsed_args, dict):
-                sub_actions.append({"tool_name": name.strip(), **parsed_args})
+                sub_actions.append({"tool_name": name.strip(), **_sanitize_tool_call_args(parsed_args)})
 
         if sub_actions:
             payload = {
@@ -437,12 +486,14 @@ def parse_native_tool_call(message) -> dict | None:
         return None
 
     payload = {
-        "tool_call": {"tool_name": name.strip(), **parsed_arguments},
+        "tool_call": {"tool_name": name.strip(), **_sanitize_tool_call_args(parsed_arguments)},
         "note": None,
         # Retain internal rationale without mid-word character chopping.
         "thought": thought,
     }
     try:
+        if isinstance(payload.get("tool_call"), dict):
+            payload["tool_call"] = _sanitize_tool_call_args(payload["tool_call"])
         step = Step.model_validate(payload)
     except Exception as exc:
         logger.warning("Rejected invalid native tool call: %s", exc)
@@ -551,6 +602,8 @@ def parse_vlm_output(raw_output: str) -> dict | None:
                 "note": payload.get("note"),
                 "thought": payload.get("thought", ""),
             }
+        if isinstance(payload.get("tool_call"), dict):
+            payload["tool_call"] = _sanitize_tool_call_args(payload["tool_call"])
         step = Step.model_validate(payload)
     except Exception as exc:
         logger.warning("Rejected invalid VLM action payload: %s", exc)
@@ -563,35 +616,49 @@ def parse_vlm_output(raw_output: str) -> dict | None:
     }
 
 
+def _normalize_openai_v1_url(url: str) -> str:
+    base = str(url or "").strip().rstrip("/")
+    if not base:
+        return ""
+    if base.endswith("/v1"):
+        return base
+    return f"{base}/v1"
+
+
 class VLMEngine:
     def __init__(self, endpoint=None, model_name=None):
         from cogniagent.config import config
+        from cogniagent.gui.control_plane import PROVIDER_SPECS, resolve_provider_api_key
 
         self.config = config
-        m_type = getattr(config.llm, "model_type", "local")
+        m_type = str(getattr(config.llm, "model_type", "local") or "local").strip().lower()
         self.model_type = m_type
-        api_key = getattr(config.llm, "api_key", "")
-        if not api_key:
-            api_key = "antigravity"
-            
-        if m_type == "openai":
-            self.endpoint = "https://api.openai.com/v1"
-            self.model_name = model_name or config.llm.model
-            self.client = OpenAI(api_key=api_key)
+        raw_api_key = getattr(config.llm, "api_key", "")
+        resolved_key, _ = resolve_provider_api_key(m_type, raw_api_key)
+        api_key = resolved_key or "antigravity"
+        cloud_base_url = str(getattr(config.llm, "cloud_base_url", "") or "").strip()
+
+        if m_type in {"openai", "huggingface", "holo_cloud"}:
+            default_url = PROVIDER_SPECS[m_type]["default_base_url"]
+            selected_url = endpoint or cloud_base_url or default_url
+            self.endpoint = _normalize_openai_v1_url(selected_url)
+            self.model_name = model_name or config.llm.model or PROVIDER_SPECS[m_type]["default_model"]
+            self.client = OpenAI(
+                base_url=self.endpoint,
+                api_key=api_key,
+                timeout=60.0,
+                max_retries=0,
+            )
         elif m_type == "anthropic":
-            self.endpoint = "https://api.anthropic.com/v1/messages"
-            self.model_name = model_name or config.llm.model
+            self.endpoint = endpoint or cloud_base_url or PROVIDER_SPECS["anthropic"]["default_base_url"]
+            self.model_name = model_name or config.llm.model or PROVIDER_SPECS["anthropic"]["default_model"]
             self.client = None
             self._anthropic_api_key = api_key
         else:
             if endpoint is None:
                 endpoint = "http://127.0.0.1:8089/v1"
             if endpoint == "http://127.0.0.1:8089/v1":
-                base = config.llm.base_url.rstrip('/')
-                if base.endswith('/v1'):
-                    self.endpoint = base
-                else:
-                    self.endpoint = f"{base}/v1"
+                self.endpoint = _normalize_openai_v1_url(config.llm.base_url)
             else:
                 self.endpoint = endpoint
             self.model_name = model_name or config.llm.model
@@ -836,25 +903,66 @@ class VLMEngine:
         trim_to_last_n_images(messages, n=visual_context_images)
         compact_execution_history(messages)
         
-        logger.info("Sending screen to Holo3 API...")
+        logger.info("Sending screen to %s (%s)...", self.model_type, self.model_name)
         try:
             raw_output = ""
             finish_reason = None
             parsed_res = None
+            use_legacy_json_fallback = False
             for attempt in range(1, 3):
                 try:
                     if self.model_type == "anthropic":
                         raw_output = self._anthropic_completion(messages)
                         parsed_res = parse_vlm_output(raw_output)
                     else:
-                        resp = self.client.chat.completions.create(
-                            model=self.model_name,
-                            messages=messages,
-                            temperature=self.config.llm.temperature,
-                            max_tokens=configured_output_tokens(self.config.llm.max_tokens),
-                            tools=native_tools_for_task(task),
-                            tool_choice="required",
-                        )
+                        if use_legacy_json_fallback:
+                            fallback_messages = copy.deepcopy(messages)
+                            if fallback_messages and fallback_messages[0].get("role") == "system":
+                                if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
+                                    fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
+                            resp = self.client.chat.completions.create(
+                                model=self.model_name,
+                                messages=fallback_messages,
+                                temperature=self.config.llm.temperature,
+                                max_tokens=configured_output_tokens(self.config.llm.max_tokens),
+                            )
+                        else:
+                            try:
+                                resp = self.client.chat.completions.create(
+                                    model=self.model_name,
+                                    messages=messages,
+                                    temperature=self.config.llm.temperature,
+                                    max_tokens=configured_output_tokens(self.config.llm.max_tokens),
+                                    tools=native_tools_for_task(task),
+                                    tool_choice="required",
+                                )
+                            except Exception as tool_err:
+                                err_status = getattr(tool_err, "status_code", None)
+                                err_text = str(tool_err).lower()
+                                if self.model_type in {"huggingface", "holo_cloud", "openai"} and (
+                                    err_status in {400, 422}
+                                    or "tool_choice" in err_text
+                                    or "tools" in err_text
+                                    or "function" in err_text
+                                ):
+                                    logger.warning(
+                                        "Provider %s rejected native tool_choice (%s); falling back to JSON contract.",
+                                        self.model_type,
+                                        tool_err,
+                                    )
+                                    use_legacy_json_fallback = True
+                                    fallback_messages = copy.deepcopy(messages)
+                                    if fallback_messages and fallback_messages[0].get("role") == "system":
+                                        if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
+                                            fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
+                                    resp = self.client.chat.completions.create(
+                                        model=self.model_name,
+                                        messages=fallback_messages,
+                                        temperature=self.config.llm.temperature,
+                                        max_tokens=configured_output_tokens(self.config.llm.max_tokens),
+                                    )
+                                else:
+                                    raise
                         msg = resp.choices[0].message
                         finish_reason = getattr(resp.choices[0], "finish_reason", None)
                         raw_output = msg.content or ""

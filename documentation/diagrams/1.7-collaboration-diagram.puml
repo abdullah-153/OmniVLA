@@ -1,0 +1,103 @@
+@startuml
+title 1.7 Collaboration / Communication Diagram - Primary Desktop Workflow
+left to right direction
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam ArrowColor #475569
+skinparam object {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+}
+
+object ":Operator" as Operator
+object ":CommandCenterUI" as UI
+object ":WebUIRequestHandler" as API
+object ":PlannerOrchestrator" as PlannerMgr
+object ":PlannerService\n:8090" as Planner
+object ":ChatAndMemoryStores" as Store
+object ":ExecutionWorker" as Worker
+object ":CogniAgent" as Agent
+object ":VLMEngine" as VLM
+object ":VLAProvider\n:8089 or cloud" as VLAModel
+object ":ActionRouter" as Router
+object ":WindowsDesktop" as Desktop
+object ":ScreenVerifier" as Verifier
+object ":NotificationCenter" as Notify
+
+Operator -[hidden]-> UI
+UI -[hidden]-> API
+API -[hidden]-> PlannerMgr
+PlannerMgr -[hidden]-> Planner
+API -[hidden]-> Store
+API -[hidden]-> Worker
+Worker -[hidden]-> Agent
+Agent -[hidden]-> VLM
+VLM -[hidden]-> VLAModel
+Agent -[hidden]-> Router
+Router -[hidden]-> Desktop
+Agent -[hidden]-> Verifier
+Worker -[hidden]-> Notify
+
+Operator -> UI : 1: submit(request)
+UI -> API : 1.1: POST /api/chat
+API -> Store : 1.2: save planning chat + audit
+API -> PlannerMgr : 1.3: plan_in_background(chatId, request)
+PlannerMgr -> Store : 1.3.1: profile context + optional FTS recall
+PlannerMgr -> Planner : 1.3.2: chat completion(messages)
+Planner --> PlannerMgr : 1.3.3: desktop plan
+PlannerMgr -> Store : 1.3.4: save reviewed_plan / plan_created
+API --> UI : 1.4: polled plan + risk
+
+Operator -> UI : 2: approve(plan, risk acknowledgement)
+UI -> API : 2.1: POST /api/confirm
+API -> Store : 2.2: reload stored plan + safety policy
+API -> API : 2.3: validate unchanged plan and risk
+API -> Worker : 2.4: start_agent_task(prompt, policy)
+API -> Store : 2.5: save running state
+
+Worker -> Agent : 3: run_task(prompt, maxSteps)
+Agent -> Store : 3.1: match skill + load profile / episodic recall
+
+Agent -> VLM : 4.1*: reason(task, history) [each step]
+VLM -> Desktop : 4.1.1*: capture before-screen
+VLM -> VLAModel : 4.1.2*: screenshot + native tool schemas
+VLAModel --> VLM : 4.1.3*: validated action call
+VLM --> Agent : 4.1.4*: parsed action + frame metadata
+
+Agent -> Agent : 4.2*: policy, repeat and completion checks
+Agent -> Worker : 4.3a*: publish HITL question [when required]
+Worker -> Store : 4.3b*: persist HITL snapshot
+UI -> API : 4.3c*: poll question / submit response
+API -> Worker : 4.3d*: signal hitl_event(response)
+Worker --> Agent : 4.3e*: approval, OTP, denial or instruction
+
+Agent -> Router : 4.4*: execute_vlm_action()
+Router -> Desktop : 4.4.1*: Win32 input / focus / wait
+Desktop --> Router : 4.4.2*: focus/window outcome
+Router --> Agent : 4.4.3*: execution result
+
+Agent -> VLM : 4.5*: capture after-screen
+VLM -> Desktop : 4.5.1*: screenshot request
+Desktop --> VLM : 4.5.2*: after-screen
+Agent -> Verifier : 4.6*: diff + detect_failure()
+Verifier --> Agent : 4.6.1*: verified or failure reason
+Agent -> Store : 4.7*: episode + bounded execution snapshot
+Agent -> Agent : 4.8*: append result; retry differently [on failure]
+
+Agent --> Worker : 5: terminal result + steps
+Worker -> Worker : 5.1: synthesize_task_summary(evidence)
+Worker -> Planner : 5.1.1a: concise summary request [preferred]
+Planner --> Worker : 5.1.2a: grounded response
+Worker -> VLAModel : 5.1.1b: summary fallback [if planner unavailable]
+VLAModel --> Worker : 5.1.2b: grounded response
+Worker -> Store : 5.2: save result, metrics, profile learning
+Worker -> Notify : 5.3: completion/attention toast
+API --> UI : 5.4: polled terminal state + summary
+UI --> Operator : 5.5: display outcome
+
+note bottom of Agent
+  * Messages numbered 4.x repeat until terminate,
+  operator stop, model failure, or a declined step-limit extension.
+end note
+@enduml

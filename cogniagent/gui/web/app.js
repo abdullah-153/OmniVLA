@@ -744,10 +744,142 @@ tags: [desktop]
     } catch (err) { toast(err.message, true); }
   }
 
+  const FALLBACK_PROVIDERS = {
+    local: {
+      label: "Local (GGUF)",
+      default_base_url: "http://127.0.0.1:8089/v1",
+      default_model: "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf",
+      preset_models: [],
+      supports_cloud_planner: false,
+      env_key_available: false,
+    },
+    holo_cloud: {
+      label: "Holo Native Cloud (H Company)",
+      default_base_url: "https://api.hcompany.ai/v1",
+      default_model: "holo4-35b-a3b",
+      preset_models: ["holo4-35b-a3b", "holo4-27b", "holo3-1-35b-a3b"],
+      supports_cloud_planner: true,
+      env_key_available: false,
+    },
+    huggingface: {
+      label: "Hugging Face Cloud",
+      default_base_url: "https://router.huggingface.co/v1",
+      default_model: "Qwen/Qwen2.5-VL-72B-Instruct",
+      preset_models: ["Qwen/Qwen2.5-VL-72B-Instruct", "Qwen/Qwen2.5-VL-7B-Instruct", "Hcompany/Holo1.5-7B", "meta-llama/Llama-3.2-11B-Vision-Instruct"],
+      supports_cloud_planner: true,
+      env_key_available: false,
+    },
+    openai: {
+      label: "OpenAI Cloud",
+      default_base_url: "https://api.openai.com/v1",
+      default_model: "gpt-4o",
+      preset_models: ["gpt-4o", "gpt-4o-mini"],
+      supports_cloud_planner: true,
+      env_key_available: false,
+    },
+    anthropic: {
+      label: "Anthropic Cloud",
+      default_base_url: "https://api.anthropic.com/v1/messages",
+      default_model: "claude-sonnet-4-20250514",
+      preset_models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
+      supports_cloud_planner: false,
+      env_key_available: false,
+    },
+  };
+
+  function activeProviderMap() {
+    return state.status?.settings?.providers || FALLBACK_PROVIDERS;
+  }
+
+  function renderModelPresetChips(providerId, liveModels = null) {
+    const container = $("model-preset-chips");
+    if (!container) return;
+    const spec = activeProviderMap()[providerId] || FALLBACK_PROVIDERS[providerId];
+    const presets = Array.isArray(liveModels) && liveModels.length ? liveModels : (spec?.preset_models || []);
+    if (providerId === "local" || !presets.length) {
+      container.hidden = true;
+      container.replaceChildren();
+      return;
+    }
+    const currentVal = ($("model-path")?.value || "").trim();
+    container.hidden = false;
+    container.replaceChildren(...presets.slice(0, 12).map((modelId) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "model-preset-chip" + (currentVal === modelId ? " is-selected" : "");
+      btn.textContent = modelId;
+      btn.addEventListener("click", () => {
+        if ($("model-path")) $("model-path").value = modelId;
+        renderModelPresetChips(providerId, presets);
+      });
+      return btn;
+    }));
+  }
+
+  function syncProviderFields(providerId, { autoFillModel = false } = {}) {
+    const providers = activeProviderMap();
+    const spec = providers[providerId] || FALLBACK_PROVIDERS[providerId] || FALLBACK_PROVIDERS.local;
+    const isCloud = providerId !== "local";
+    if ($("cloud-provider-fields")) $("cloud-provider-fields").hidden = !isCloud;
+    if ($("cloud-planner-wrap")) $("cloud-planner-wrap").hidden = !spec.supports_cloud_planner;
+    if ($("model-path-label")) {
+      $("model-path-label").textContent = isCloud ? "Cloud model identifier" : "Local GGUF model path";
+    }
+    if ($("cloud-base-url")) {
+      $("cloud-base-url").placeholder = spec.default_base_url || "Default provider endpoint";
+    }
+    if ($("model-path")) {
+      $("model-path").placeholder = spec.default_model || "Enter model identifier";
+      if (autoFillModel) {
+        const currentModel = $("model-path").value.trim();
+        const isGguf = currentModel.toLowerCase().endsWith(".gguf");
+        const isKnownDefault = Object.values(providers).some((item) => item.default_model === currentModel || (item.preset_models || []).includes(currentModel));
+        if ((isCloud && (!currentModel || isGguf || isKnownDefault)) || (!isCloud && (!currentModel || !isGguf))) {
+          $("model-path").value = spec.default_model || "";
+        }
+      }
+    }
+    if ($("api-key-status")) {
+      const savedSettings = state.status?.settings || {};
+      if (!isCloud) {
+        $("api-key-status").textContent = "";
+      } else if (savedSettings.model_type === providerId && savedSettings.api_key_source === "runtime") {
+        $("api-key-status").textContent = "Session API key configured in memory (leave blank to keep current key).";
+      } else if (spec.env_key_available || (savedSettings.model_type === providerId && savedSettings.api_key_source === "environment")) {
+        $("api-key-status").textContent = "Using environment variable token (paste a key to override for this session).";
+      } else {
+        $("api-key-status").textContent = "Required for cloud runs. Kept in memory only and never written to disk.";
+      }
+    }
+    renderModelPresetChips(providerId);
+  }
+
   function renderSettings(data) {
     const signature = JSON.stringify([data.settings, data.safety, data.user_profile]);
     if (state.settingsSignature === signature || $("settings-form").contains(document.activeElement)) return;
     state.settingsSignature = signature;
+
+    const providers = data.settings?.providers || FALLBACK_PROVIDERS;
+    const modelTypeSelect = $("model-type");
+    if (modelTypeSelect) {
+      const desiredType = data.settings?.model_type || "local";
+      const providerKeys = Object.keys(providers);
+      if (modelTypeSelect.options.length !== providerKeys.length) {
+        modelTypeSelect.replaceChildren(...providerKeys.map((id) => {
+          const opt = document.createElement("option");
+          opt.value = id;
+          opt.textContent = providers[id]?.label || id;
+          return opt;
+        }));
+      }
+      modelTypeSelect.value = providers[desiredType] ? desiredType : "local";
+    }
+    if ($("model-path")) $("model-path").value = data.settings?.model_path || "";
+    if ($("cloud-base-url")) $("cloud-base-url").value = data.settings?.cloud_base_url || "";
+    if ($("use-cloud-planner")) $("use-cloud-planner").checked = Boolean(data.settings?.use_cloud_planner);
+    if ($("provider-api-key")) $("provider-api-key").value = "";
+    syncProviderFields(data.settings?.model_type || "local");
+
     $("memory-enabled").checked = Boolean(data.settings?.memory_enabled);
     $("enable-recording").checked = Boolean(data.settings?.enable_recording);
     $("safety-mode").value = data.safety?.mode || "supervised";
@@ -1443,14 +1575,55 @@ tags: [desktop]
     startSkillEditor(existing || skill);
   }
 
+  async function testProviderConnection() {
+    const statusEl = $("provider-test-status");
+    const btn = $("test-provider-btn");
+    if (!statusEl || !btn) return;
+    const modelType = $("model-type")?.value || "local";
+    const modelPath = ($("model-path")?.value || "").trim();
+    const cloudBaseUrl = ($("cloud-base-url")?.value || "").trim();
+    const apiKey = ($("provider-api-key")?.value || "").trim();
+    statusEl.className = "provider-test-status";
+    statusEl.textContent = "Testing connection…";
+    btn.disabled = true;
+    try {
+      const body = {
+        model_type: modelType,
+        model_path: modelPath,
+        cloud_base_url: cloudBaseUrl,
+      };
+      if (apiKey) body.api_key = apiKey;
+      const result = await api("/api/settings/test-provider", { method: "POST", body });
+      statusEl.className = "provider-test-status is-ok";
+      statusEl.textContent = result.message || "Connected.";
+      if (Array.isArray(result.models) && result.models.length) {
+        renderModelPresetChips(modelType, result.models);
+      }
+    } catch (error) {
+      statusEl.className = "provider-test-status is-error";
+      statusEl.textContent = error.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function saveSettings(event) {
     event.preventDefault();
     $("settings-save-state").textContent = "Saving…";
     try {
-      await api("/api/settings", { method: "POST", body: {
+      const modelType = $("model-type")?.value || "local";
+      const settingsPayload = {
+        model_type: modelType,
+        model_path: ($("model-path")?.value || "").trim(),
+        cloud_base_url: ($("cloud-base-url")?.value || "").trim(),
+        use_cloud_planner: Boolean($("use-cloud-planner")?.checked),
         memory_enabled: $("memory-enabled").checked,
         enable_recording: $("enable-recording").checked,
-      } });
+      };
+      const apiKeyInput = ($("provider-api-key")?.value || "").trim();
+      if (apiKeyInput) settingsPayload.api_key = apiKeyInput;
+      await api("/api/settings", { method: "POST", body: settingsPayload });
+      if ($("provider-api-key")) $("provider-api-key").value = "";
       await api("/api/safety", { method: "POST", body: {
         mode: $("safety-mode").value,
         require_plan_approval: $("require-plan-approval").checked,
@@ -1473,6 +1646,7 @@ tags: [desktop]
       }
       await api("/api/profile", { method: "POST", body: { learning_enabled: $("personal-learning").checked } });
       $("settings-save-state").textContent = "Saved";
+      state.settingsSignature = "";
       await fetchStatus();
     } catch (error) { $("settings-save-state").textContent = error.message; toast(error.message, true); }
   }
@@ -1679,6 +1853,14 @@ parameters:
     $("intel-open-lib")?.addEventListener("click", () => openSkillTab("library"));
 
     $("settings-form")?.addEventListener("submit", saveSettings);
+    $("model-type")?.addEventListener("change", (event) => {
+      if ($("provider-test-status")) $("provider-test-status").textContent = "";
+      syncProviderFields(event.target.value, { autoFillModel: true });
+    });
+    $("model-path")?.addEventListener("input", () => {
+      renderModelPresetChips($("model-type")?.value || "local");
+    });
+    $("test-provider-btn")?.addEventListener("click", testProviderConnection);
     $("clear-memory")?.addEventListener("click", async () => {
       if (!window.confirm("Clear locally stored conversation recall? Chat history will remain.")) return;
       try { const result = await api("/api/memory/clear", { method: "POST", body: {} }); toast(`Cleared ${result.stores_cleared} local stores.`); }

@@ -1,0 +1,74 @@
+@startuml
+title OmniVLA - Layered Client-Server Software Architecture
+
+skinparam dpi 180
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #1E293B
+skinparam nodesep 35
+skinparam ranksep 35
+
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #1E293B
+}
+skinparam database {
+  BackgroundColor #F8FAFC
+  BorderColor #1E293B
+}
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+}
+
+package "Layer 1: Presentation Layer (Client)" {
+  component "Desktop Command Center\n(Electron + HTML/CSS/JS)\nChat, Plan Review, HITL, Skills, Settings" as UI
+  component "Execution Overlay & Paired LAN PWA\nLive Status, Pause/Stop, Mobile Viewer" as Overlay
+}
+
+package "Layer 2: Control & Planning Layer (Local Server :8000)" {
+  component "HTTP Control Plane\nREST API, Auth, Single-Run Lock\n& Lifecycle Management" as API
+  component "CPU Planner Service (:8090)\nQwen3.5 4B (llama.cpp CPU)\nDirect Answers, Plans & Recovery" as Planner
+  component "Review & Safety Gate\nPlan Approval, Risk Checks,\nHITL / OTP & Policy Rules" as Safety
+}
+
+package "Layer 3: Execution, Vision & Data Access Layer" {
+  component "Memory, Skills & State Manager\nChat State, Checkpoints, Recall,\nProfile & Markdown Skill Matching" as DataMgr
+  component "Agent Runtime (CogniAgent)\nBounded Step Loop, Retry Blocking\n& Outcome Tracking" as Agent
+  component "Visual Perception & Verifier (:8089)\nHolo 3.1 4B GPU (llama.cpp CUDA),\nCapture & Before/After Diff" as Vision
+  component "Action Router & Native Input\nSchema Validation, Scaling &\nWindows Win32 SendInput / Hooks" as Router
+}
+
+package "Layer 4: Local Persistence & OS Environment" {
+  database "Local Storage\nSQLite (Chats, FTS5, Outcomes),\nChromaDB (Episodic Memory),\nMarkdown Skills (skills/)" as Store
+  component "Windows 10/11 Desktop\n& Target Applications" as Desktop
+}
+
+' Layer 1 <-> Layer 2
+UI <--> API : REST requests, plans & HITL
+Overlay <--> API : Live status & pause/stop
+
+' Inside Layer 2
+API <--> Planner : Request / answer / plan
+API <--> Safety : Policy & approval checks
+
+' Layer 2 <-> Layer 3 (strictly adjacent)
+API <--> DataMgr : Save/load chats, checkpoints & context
+Planner <--> DataMgr : Recall memory & profile context
+Safety <--> Agent : Approved plan, budget & HITL
+
+' Inside Layer 3
+Agent <--> DataMgr : Load skills & log outcomes
+Agent <--> Vision : Request action & verification
+Agent --> Router : Approved structured action
+
+' Layer 3 <-> Layer 4 (strictly adjacent)
+DataMgr <--> Store : Read / write local files & DBs
+Vision <-- Desktop : Capture desktop screenshots
+Router --> Desktop : Dispatch native Win32 input
+
+@enduml

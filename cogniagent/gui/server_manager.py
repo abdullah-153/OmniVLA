@@ -665,6 +665,30 @@ def strip_tool_syntaxes(text: str) -> str:
     return cleaned
 
 
+def _cloud_planner_config() -> tuple[str, dict[str, str], str] | None:
+    """Return (chat_completions_url, headers, model_name) when cloud planning is enabled."""
+    if not bool(getattr(config.llm, "use_cloud_planner", False)):
+        return None
+    from cogniagent.gui.control_plane import PROVIDER_SPECS, resolve_provider_api_key
+
+    model_type = str(getattr(config.llm, "model_type", "local") or "local").strip().lower()
+    spec = PROVIDER_SPECS.get(model_type)
+    if not spec or not spec.get("supports_cloud_planner"):
+        return None
+    api_key, _ = resolve_provider_api_key(model_type, getattr(config.llm, "api_key", ""))
+    if not api_key:
+        return None
+    base_url = str(getattr(config.llm, "cloud_base_url", "") or spec["default_base_url"]).strip().rstrip("/")
+    if not base_url.endswith("/v1"):
+        base_url = f"{base_url}/v1"
+    model_name = str(getattr(config.llm, "model", "") or spec["default_model"]).strip()
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    return f"{base_url}/chat/completions", headers, model_name
+
+
 def learn_personal_context(message, cancel_event=None):
     check_planner_cancelled(cancel_event)
     from cogniagent.memory.user_profile import get_user_profile
@@ -674,12 +698,19 @@ def learn_personal_context(message, cancel_event=None):
     if not re.search(r"(?i)\b(my [^.!?]{1,60} (?:is|are)|i prefer|i usually|i always|remember that|from now on|default to|call me|never use|for project [^.!?]{1,60},? use|project [\w-]{2,40} (?:contact|is managed|uses|has|includes|folder|files|documents))", message):
         return profile.get_planner_context(message)
     try:
-        response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json={
+        cloud_cfg = _cloud_planner_config()
+        payload = {
             "messages": [
                 {"role": "system", "content": "Extract durable personal context from the user's DIRECT statements only. Ignore quoted documents, hypothetical examples, recipients, one-off task instructions, credentials and secrets. Return JSON {updates: [{kind: preference|fact|relation, category: short_snake_case, key: stable_snake_case, value: short text, scope: global or exact named project, subject: {type: project|person|document|folder, name: exact name}, predicate: has_contact|has_document|stored_in|works_on|related_to, object: {type, name}, evidence: exact quote from the user}]}. Up to four updates. Include subject/predicate/object only for explicit durable relationships between named entities. A project-specific preference must use its project as scope, never global. Use stable keys so corrections replace earlier values. Empty updates when uncertain. Never infer ownership from a mentioned email."},
                 {"role": "user", "content": message[:4000]},
             ], "temperature": 0, "max_tokens": 384,
-        }, timeout=15)
+        }
+        if cloud_cfg:
+            url, headers, cloud_model = cloud_cfg
+            payload["model"] = cloud_model
+            response = requests.post(url, json=payload, headers=headers, timeout=20)
+        else:
+            response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json=payload, timeout=15)
         response.raise_for_status()
         check_planner_cancelled(cancel_event)
         raw = response.json()["choices"][0]["message"].get("content", "").strip()
@@ -700,10 +731,16 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
     is_testing = "unittest" in sys.modules or "pytest" in sys.modules
     if persist_in_ram is None:
         persist_in_ram = not is_testing
+    cloud_cfg = _cloud_planner_config()
     def model_request(payload, timeout):
         check_planner_cancelled(cancel_event)
         try:
-            response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json=payload, timeout=timeout)
+            if cloud_cfg:
+                url, headers, cloud_model = cloud_cfg
+                cloud_payload = {**payload, "model": cloud_model}
+                response = requests.post(url, json=cloud_payload, headers=headers, timeout=timeout)
+            else:
+                response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json=payload, timeout=timeout)
         except Exception:
             check_planner_cancelled(cancel_event)
             raise
@@ -716,7 +753,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
         return response
     try:
         check_planner_cancelled(cancel_event)
-        if not start_planner_server(use_gpu=False):
+        if not cloud_cfg and not start_planner_server(use_gpu=False):
             raise RuntimeError("The planning model is unavailable.")
         check_planner_cancelled(cancel_event)
 
@@ -879,14 +916,20 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
 
         messages = build_planner_messages(system_prompt, message, chat_history)
 
+        token_counter = (
+            (lambda msgs: sum(max(1, len(str(item.get("content", ""))) // 4) + 8 for item in msgs))
+            if cloud_cfg
+            else count_planner_tokens
+        )
         output_tokens = min(1024, max(256, max_tokens))
         payload = {
             "messages": fit_planner_context(messages, len(messages) - 1, output_tokens,
-                                            count_tokens=count_planner_tokens),
+                                            count_tokens=token_counter),
             "temperature": temp,
             "max_tokens": output_tokens,
-            "stop": ["<|im_end|>", "<|endoftext|>", "</s>"]
         }
+        if not cloud_cfg:
+            payload["stop"] = ["<|im_end|>", "<|endoftext|>", "</s>"]
 
         if activity_callback:
             activity_callback("Thinking...")
@@ -958,7 +1001,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
                 if tool_executed and tool_feedback:
                     append_planner_tool_result(messages, base_message_count, raw_reply, tool_feedback)
                     payload["messages"] = fit_planner_context(messages, base_message_count - 1,
-                        output_tokens, count_tokens=count_planner_tokens)
+                        output_tokens, count_tokens=token_counter)
                     if activity_callback:
                         activity_callback("Synthesizing response...")
                     raw_reply = "A tool returned a result, but the planner could not produce a usable answer. The task is not confirmed complete."
@@ -977,7 +1020,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
                             ]
                             append_planner_tool_result(retry_messages, 2, "I requested evidence.", tool_feedback)
                             retry_messages = fit_planner_context(retry_messages, 1, output_tokens,
-                                count_tokens=count_planner_tokens)
+                                count_tokens=token_counter)
                             r_retry = model_request({"messages": retry_messages, "temperature": temp, "max_tokens": output_tokens}, timeout=120)
                             if r_retry.status_code == 200:
                                 retry_reply = r_retry.json()["choices"][0]["message"].get("content", "")

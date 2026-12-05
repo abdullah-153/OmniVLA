@@ -33,6 +33,8 @@ class LLMConfig:
     )
     model_type: str = "local"
     api_key: str = ""
+    cloud_base_url: str = ""
+    use_cloud_planner: bool = False
     context_size: int = 4096
     # Includes the model's private reasoning plus one native tool call.
     # This is a ceiling, not a forced generation length.

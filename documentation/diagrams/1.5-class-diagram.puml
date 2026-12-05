@@ -1,0 +1,257 @@
+@startuml
+title 1.5 Class Diagram - Architecturally Important Runtime Classes
+
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #475569
+}
+hide empty members
+
+package "Control Plane" {
+  class WebUIRequestHandler {
+    +server_version: str
+    +do_GET(): None
+    +do_POST(): None
+    -_authorize(mutating, local_only): bool
+    -_create_plan(payload): None
+    -_confirm_run(payload): None
+    -_status_payload(): dict
+    -_submit_hitl(payload): None
+  }
+
+  class PairingSession <<dataclass>> {
+    +ttl_seconds: int
+    -_token: str
+    -_expires_at: float
+    +rotate(): dict
+    +verify(candidate): bool
+    +public_payload(): dict
+    +local_payload(): dict
+  }
+}
+
+package "Core Agent" {
+  class CogniAgent {
+    +config: OmniVLAConfig
+    +action_policy: dict
+    +stop_requested: bool
+    +run_task(task, max_steps): dict
+    +resolve_step_budget(task, requested_steps): int
+    +verify_action_with_critic(task, result, error): dict
+    +stop(): None
+  }
+
+  class VLMEngine {
+    +model_type: str
+    +endpoint: str
+    +model_name: str
+    +monitor: dict
+    +capture_origin: tuple
+    +capture_screen(for_vlm): tuple
+    +encode_screenshot(image): str
+    +reason(task, messages): dict
+  }
+
+  class ActionRouter {
+    +config: OmniVLAConfig
+    +execute_vlm_action(result, original_dims): dict
+    +resolve_click_coordinates(action, dims, origin): tuple
+    +action_signature(result): str
+    +assess_action_risk(action): dict
+    +is_dummy_verification_code(text, context): bool
+  }
+
+  class ScreenVerifier {
+    +max_sample_pixels: int
+    +compute_screen_diff(before, after, threshold): dict
+    +detect_failure(diff, old, new, action, result): str
+  }
+
+  class AgentAction <<dataclass>> {
+    +action_type: str
+    +thought: str
+    +args: List[str]
+  }
+}
+
+package "Memory" {
+  class EpisodicMemory {
+    -_available: bool
+    -_collection
+    -_trajectory_collection
+    +store(episode): None
+    +recall(goal, app_context, n_results): str
+    +exact_recall(goal, app_context): dict
+    +store_trajectory(trajectory): None
+    +recall_trajectory(task): dict
+  }
+
+  class Episode <<dataclass>> {
+    +task: str
+    +app_context: str
+    +goal: str
+    +action_type: str
+    +action_args: list[str]
+    +success: bool
+    +timestamp: float
+    +execution_time_ms: int
+  }
+
+  class Trajectory <<dataclass>> {
+    +task: str
+    +episodes: list[Episode]
+    +total_time_ms: int
+    +success: bool
+    +app_sequence: list[str]
+  }
+
+  class ChatsRAG {
+    +db_path: Path
+    -_connection: sqlite3.Connection
+    +index_message(chat_id, role, content): None
+    +search_context(query, current_chat_id, n_results): str
+    +close(): None
+  }
+
+  class UserProfileMemory {
+    +file_path: Path
+    -_data: dict
+    +to_dict(): dict
+    +update_preference(category, key, value): None
+    +add_fact(fact): bool
+    +get_planner_context(): str
+    +get_vla_context(): str
+    +learn_from_message(message): list[str]
+    +learn_from_task(intent, steps, status, summary): None
+  }
+}
+
+package "Skills" {
+  class SkillRegistry {
+    +skills_dir: str
+    -_skills_cache: Dict[str, SkillDefinition]
+    +load_all_skills(): dict
+    +save_skill(skill): str
+    +delete_skill(name): bool
+    +match_skill(task_prompt): tuple
+    +format_skill_prompt_for_holo(skill, params): str
+  }
+
+  class SkillDefinition <<dataclass>> {
+    +name: str
+    +title: str
+    +description: str
+    +domain: str
+    +triggers: List[str]
+    +parameters: List[SkillParameter]
+    +strategy: str
+    +visual_landmarks: str
+    +failure_recovery: str
+    +render_strategy(params): str
+    +to_markdown(): str
+    +from_markdown(content): SkillDefinition
+  }
+
+  class SkillParameter <<dataclass>> {
+    +name: str
+    +description: str
+    +type: str
+    +default_value: Any
+    +required: bool
+    +choices: List[str]
+  }
+
+  class SkillSynthesizer {
+    +vlm_endpoint: str
+    +planner_endpoint: str
+    +enhance_with_models: bool
+    +synthesize_skill(demo, skill_name): SkillDefinition
+    +synthesize_intelligent_skill(goal, screen, domain, notes, name): SkillDefinition
+  }
+
+  class TeachingToSkillCompiler {
+    +compile_observation(demo, skill_name, parameterize_text): SkillDefinition
+    +compile_demonstration(episode, skill_name, parameterize_text): SkillDefinition
+  }
+
+  class ObservationLearner {
+    +screen_dims: tuple
+    +screen_origin: tuple
+    +is_observing: bool
+    +start_observation(task_goal): None
+    +record_click(...): None
+    +record_typing(...): None
+    +record_key(...): None
+    +stop_observation(): ObservationDemonstration
+  }
+
+  class NativeObservationRecorder {
+    -observer: ObservationLearner
+    -_active: bool
+    -_events: Queue
+    +start(): bool
+    +stop(): None
+  }
+
+  class ObservationDemonstration <<dataclass>> {
+    +task_goal: str
+    +actions: List[ObservedAction]
+    +key_screenshots: List[str]
+    +app_sequence: List[str]
+  }
+
+  class ObservedAction <<dataclass>> {
+    +action_type: str
+    +timestamp: float
+    +x: int
+    +y: int
+    +text: str
+    +key: str
+    +window_title: str
+  }
+}
+
+WebUIRequestHandler --> PairingSession : authorizes with singleton
+WebUIRequestHandler ..> CogniAgent : starts via gui.app worker
+WebUIRequestHandler --> ChatsRAG : optional conversation recall
+WebUIRequestHandler --> UserProfileMemory : profile API / planning context
+WebUIRequestHandler --> SkillRegistry : skill CRUD
+WebUIRequestHandler --> SkillSynthesizer : skill generation
+WebUIRequestHandler --> ObservationLearner : demonstration API
+WebUIRequestHandler --> NativeObservationRecorder : starts/stops native capture
+
+CogniAgent "1" *-- "1" VLMEngine
+CogniAgent "1" *-- "1" ActionRouter
+CogniAgent "1" *-- "1" ScreenVerifier
+CogniAgent "1" *-- "1" EpisodicMemory
+CogniAgent "1" *-- "1" SkillRegistry
+CogniAgent ..> AgentAction : creates for verification
+
+EpisodicMemory "1" o-- "0..*" Episode : persists
+EpisodicMemory "1" o-- "0..*" Trajectory : persists
+Trajectory "1" *-- "1..*" Episode
+
+SkillRegistry "1" o-- "0..*" SkillDefinition
+SkillDefinition "1" *-- "0..*" SkillParameter
+SkillSynthesizer "1" *-- "1" TeachingToSkillCompiler
+SkillSynthesizer ..> SkillDefinition : creates
+SkillSynthesizer ..> ObservationDemonstration : consumes
+TeachingToSkillCompiler ..> SkillDefinition : creates
+ObservationLearner "1" *-- "0..1" ObservationDemonstration : active session
+ObservationDemonstration "1" *-- "0..*" ObservedAction
+NativeObservationRecorder "1" --> "1" ObservationLearner : forwards redacted events
+
+note right of ActionRouter
+  Delegates to the win32_input module;
+  no separate executor class exists there.
+end note
+
+note bottom of WebUIRequestHandler
+  Planning and execution workers are module-level functions/threads,
+  so they are dependencies rather than invented classes.
+end note
+@enduml

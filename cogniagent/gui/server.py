@@ -35,12 +35,14 @@ from cogniagent.skills.skill_synthesizer import SkillSynthesizer
 
 from cogniagent.gui.control_plane import (
     MAX_AUDIT_EVENTS,
+    PROVIDER_SPECS,
     PairingSession,
     RequestValidationError,
     assess_task_risk,
     default_safety_policy,
     is_loopback_address,
     normalize_safety_policy,
+    resolve_provider_api_key,
     validate_chat_id,
     validate_chat_message,
     validate_hitl_response,
@@ -67,6 +69,8 @@ DEFAULT_SETTINGS = {
     "enable_recording": False,
     "memory_enabled": False,
     "model_type": "local",
+    "cloud_base_url": "",
+    "use_cloud_planner": False,
 }
 
 telemetry_data = {
@@ -558,14 +562,47 @@ def _record_audit(database: dict[str, Any], kind: str, message: str) -> None:
     database["audit_events"] = events[-MAX_AUDIT_EVENTS:]
 
 
+def _public_provider_specs() -> dict[str, Any]:
+    return {
+        provider_id: {
+            "label": spec["label"],
+            "default_base_url": spec["default_base_url"],
+            "default_model": spec["default_model"],
+            "preset_models": list(spec["preset_models"]),
+            "supports_cloud_planner": bool(spec["supports_cloud_planner"]),
+            "env_key_available": bool(resolve_provider_api_key(provider_id, "")[0]),
+        }
+        for provider_id, spec in PROVIDER_SPECS.items()
+    }
+
+
+def _sync_llm_runtime_config() -> None:
+    from cogniagent.config import config
+
+    with gui_app.status_lock:
+        active = dict(gui_app.agent_status.get("settings", {}))
+    model_type = str(active.get("model_type", "local") or "local").strip().lower()
+    resolved_key, _ = resolve_provider_api_key(model_type, active.get("api_key", ""))
+    config.llm.model_type = model_type
+    config.llm.model = str(active.get("model_path", config.llm.model))
+    config.llm.planner_model = str(active.get("planner_model_path", config.llm.planner_model))
+    config.llm.cloud_base_url = str(active.get("cloud_base_url", ""))
+    config.llm.use_cloud_planner = bool(active.get("use_cloud_planner", False))
+    config.llm.api_key = resolved_key
+
+
 def _public_settings() -> dict[str, Any]:
     with gui_app.status_lock:
         settings = dict(gui_app.agent_status.get("settings", {}))
-        api_key_configured = bool(settings.get("api_key"))
+        runtime_key = settings.get("api_key", "")
+    model_type = str(settings.get("model_type", "local") or "local").strip().lower()
+    resolved_key, key_source = resolve_provider_api_key(model_type, runtime_key)
     settings.pop("api_key", None)
     return {
         **settings,
-        "api_key_configured": api_key_configured,
+        "api_key_configured": bool(resolved_key),
+        "api_key_source": key_source,
+        "providers": _public_provider_specs(),
     }
 
 
@@ -940,6 +977,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
 
     def _plan_in_background(self, chat_id: str, message: str, learn_profile: bool = True) -> None:
         try:
+            _sync_llm_runtime_config()
             tool_receipts = []
             context_refs = []
             check_planner_cancelled(planner_cancel_event)
@@ -1195,7 +1233,9 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
 
         with gui_app.status_lock:
             active_settings = dict(gui_app.agent_status.get("settings", {}))
-        if active_settings.get("model_type") != "local" and not active_settings.get("api_key"):
+        active_model_type = active_settings.get("model_type", "local")
+        resolved_key, _ = resolve_provider_api_key(active_model_type, active_settings.get("api_key", ""))
+        if active_model_type != "local" and not resolved_key:
             self._error(428, "Configure a runtime-only provider API key before starting a cloud run.")
             return
 
@@ -1475,8 +1515,86 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             gui_app.agent_status["settings"].update(settings)
             if runtime_api_key is not None:
                 gui_app.agent_status["settings"]["api_key"] = runtime_api_key
+        _sync_llm_runtime_config()
 
         self._json_response({"success": True, "settings": _public_settings()})
+
+    def _test_provider(self, payload: dict[str, Any]) -> None:
+        import requests
+
+        with gui_app.status_lock:
+            current = dict(gui_app.agent_status.get("settings", {}))
+            current_key = str(current.get("api_key", "") or "")
+        settings, runtime_api_key = validate_settings(payload, current)
+        model_type = settings["model_type"]
+        if model_type == "local":
+            try:
+                resp = requests.get("http://127.0.0.1:8089/health", timeout=2)
+                if resp.status_code == 200:
+                    self._json_response({"success": True, "message": "Local model server is healthy.", "models": []})
+                    return
+                self._error(502, f"Local model server returned HTTP {resp.status_code}.")
+                return
+            except requests.RequestException:
+                self._error(502, "Local model server is not reachable on port 8089.")
+                return
+
+        candidate_key = runtime_api_key if runtime_api_key else current_key
+        resolved_key, key_source = resolve_provider_api_key(model_type, candidate_key)
+        if not resolved_key:
+            self._error(400, "Enter an API key or set the provider environment variable first.")
+            return
+
+        spec = PROVIDER_SPECS[model_type]
+        base_url = (settings.get("cloud_base_url") or spec["default_base_url"]).rstrip("/")
+        if model_type == "anthropic":
+            try:
+                resp = requests.get(
+                    "https://api.anthropic.com/v1/models",
+                    headers={"x-api-key": resolved_key, "anthropic-version": "2023-06-01"},
+                    timeout=10,
+                )
+            except requests.RequestException as err:
+                self._error(502, f"Could not reach Anthropic API: {err}")
+                return
+        else:
+            models_url = f"{base_url}/models" if base_url.endswith("/v1") else f"{base_url}/v1/models"
+            try:
+                resp = requests.get(
+                    models_url,
+                    headers={"Authorization": f"Bearer {resolved_key}"},
+                    timeout=10,
+                )
+            except requests.RequestException as err:
+                self._error(502, f"Could not reach {spec['label']}: {err}")
+                return
+
+        if resp.status_code in (401, 403):
+            self._error(401, f"Authentication failed for {spec['label']} (HTTP {resp.status_code}). Check your API key.")
+            return
+        if resp.status_code >= 400:
+            self._error(502, f"{spec['label']} returned HTTP {resp.status_code}.")
+            return
+
+        discovered_models: list[str] = []
+        try:
+            body = resp.json()
+            data_items = body.get("data", []) if isinstance(body, dict) else []
+            for item in data_items[:40]:
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                    discovered_models.append(item["id"].strip())
+        except Exception:
+            pass
+
+        self._json_response(
+            {
+                "success": True,
+                "provider": model_type,
+                "key_source": key_source,
+                "message": f"Connected to {spec['label']} ({len(discovered_models)} models listed)." if discovered_models else f"Connected to {spec['label']}.",
+                "models": discovered_models,
+            }
+        )
 
     def _save_safety(self, payload: dict[str, Any]) -> None:
         with db_lock:
@@ -1837,7 +1955,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = self._path
         local_only_routes = {
-            "/api/profile", "/api/settings", "/api/safety", "/api/pairing/rotate", "/api/clear_vram", "/api/memory/clear",
+            "/api/profile", "/api/settings", "/api/settings/test-provider", "/api/safety", "/api/pairing/rotate", "/api/clear_vram", "/api/memory/clear",
             "/api/skills", "/api/skills/delete", "/api/skills/synthesize", "/api/skills/generate_intelligent",
             "/api/skills/revision", "/api/skills/restore",
             "/api/observe/start", "/api/observe/action", "/api/observe/stop",
@@ -1853,6 +1971,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 "/api/plans/select",
                 "/api/confirm",
                 "/api/settings",
+                "/api/settings/test-provider",
                 "/api/safety",
                 "/api/profile",
                 "/api/pairing/rotate",
@@ -1915,6 +2034,8 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
 
             elif path == "/api/settings":
                 self._save_settings(payload)
+            elif path == "/api/settings/test-provider":
+                self._test_provider(payload)
             elif path == "/api/safety":
                 self._save_safety(payload)
             elif path == "/api/pairing/rotate":
