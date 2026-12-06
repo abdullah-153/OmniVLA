@@ -45,13 +45,11 @@ function revealOverlay() {
   }
   try {
     win.setBounds(computeOverlayBounds());
-    if (typeof win.setOpacity === 'function') win.setOpacity(1);
   } catch (_) {}
-  applyTopmostOverlayState();
   if (!win.isVisible()) {
     win.showInactive();
-    applyTopmostOverlayState();
   }
+  applyTopmostOverlayState();
   if (!zOrderGuardTimer) {
     zOrderGuardTimer = setInterval(() => {
       if (overlayActive) applyTopmostOverlayState();
@@ -90,8 +88,7 @@ function createWindow() {
     height,
     x,
     y,
-    show: false,
-    focusable: false,
+    show: true,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
