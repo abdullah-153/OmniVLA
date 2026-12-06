@@ -734,3 +734,11 @@ def test_web_reader_rechecks_redirect_and_bounds_download():
         get.return_value.__enter__.return_value=page
         result=read_webpage("https://example.com/page")
     assert result["success"] is False
+
+def test_state_store_throttled_save_preserves_backup(tmp_path):
+    store = StateStore(str(tmp_path / "chats.json"))
+    store.save({"version": 1})
+    store.save({"version": 2}, create_backup=False)
+    assert store.load() == {"version": 2}
+    store.path.write_bytes(b"corrupted database")
+    assert store.load() == {"version": 1}

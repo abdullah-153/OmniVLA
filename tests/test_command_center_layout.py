@@ -58,3 +58,26 @@ def test_overlay_is_excluded_from_capture_without_hide_show_flicker():
     assert "8082" not in overlay_main
     assert '127.0.0.1:8082' not in vlm_engine
     assert 'win.hide()' not in overlay_main
+
+def test_live_task_banner_and_safety_boundaries_are_wired():
+    markup = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+    behavior = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
+    gui_app_src = (ROOT / "cogniagent" / "gui" / "app.py").read_text(encoding="utf-8")
+
+    assert 'id="live-task-banner"' in markup
+    assert "renderLiveTaskBanner" in behavior
+    assert "view-live-task" in behavior
+    assert "stop-live-task" in behavior
+    assert '("risk-ack").checked = true' not in behavior
+    assert "agent.on_timing_update = on_timing_update" in gui_app_src
+    assert "agent.on_critic_update = on_critic_eval" in gui_app_src
+
+def test_runtime_status_operator_controls_and_inertness_present():
+    markup = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+    behavior = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="local-state-dot"' in markup
+    assert 'id="local-state-label"' in markup
+    assert 'id="operator-approve"' in markup
+    assert 'id="operator-deny"' in markup
+    assert "syncPanelInertness" in behavior

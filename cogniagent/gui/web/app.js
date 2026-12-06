@@ -45,6 +45,7 @@ tags: [desktop]
     requestInFlight: false,
     settingsSignature: "",
     renderSignatures: {},
+    userClosedExecutionChatId: null,
     autocomplete: { open: false, query: "", selectedIndex: 0, matches: [], triggerPos: 0 },
     latestIntelligentSkill: null,
   };
@@ -67,6 +68,7 @@ tags: [desktop]
     const request = data.intervention || data.execution_live?.intervention;
     const card = $("intervention-card");
     card.hidden = !request;
+    window.OmniUI?.setInterventionBeamActive?.(Boolean(request));
     if (!request) { pendingIntervention = null; return; }
     const changed = pendingIntervention?.id !== request.id;
     pendingIntervention = request;
@@ -181,6 +183,9 @@ tags: [desktop]
   });
 
   function renderMarkdown(value) {
+    if (window.OmniUI?.renderRichMarkdown) {
+      return window.OmniUI.renderRichMarkdown(value, escapeHtml, inlineMarkdown);
+    }
     const lines = String(value || "").replace(/\r/g, "").split("\n");
     const output = [];
     let list = null;
@@ -299,9 +304,18 @@ tags: [desktop]
     return Boolean(live.execution_chat_id && (WORKING_PHASES.has(live.phase) || WORKING_PHASES.has(live.status)));
   }
 
+  function syncPanelInertness() {
+    const mobile = window.matchMedia("(max-width: 700px)").matches;
+    const sidebar = $("sidebar");
+    if (sidebar) sidebar.inert = mobile && !document.body.classList.contains("sidebar-open");
+    const execPanel = $("execution-panel");
+    if (execPanel) execPanel.inert = document.body.classList.contains("execution-closed");
+  }
+
   function closeMobileSidebar() {
     document.body.classList.remove("sidebar-open");
-    $("sidebar-scrim").hidden = true;
+    if ($("sidebar-scrim")) $("sidebar-scrim").hidden = true;
+    syncPanelInertness();
   }
 
   function transitionUI(update) {
@@ -319,8 +333,16 @@ tags: [desktop]
         view.classList.toggle("is-active", view.dataset.workspaceView === name);
       });
     });
+    $("open-skills")?.classList.toggle("is-active", name === "skills");
+    $("open-settings")?.classList.toggle("is-active", name === "settings");
     closeMobileSidebar();
-    if (name === "skills") loadSkills();
+    if (name === "skills") {
+      loadSkills();
+      window.requestAnimationFrame(() => {
+        window.OmniUI?.syncGooeySegmented?.("skill-tabs", true);
+        window.OmniUI?.syncGooeySegmented?.("skill-filters", true);
+      });
+    }
     if (name === "chat") window.setTimeout(() => $("composer-input").focus(), 0);
   }
 
@@ -329,6 +351,10 @@ tags: [desktop]
     transitionUI(() => {
       document.querySelectorAll("[data-skill-tab]").forEach((button) => button.classList.toggle("is-active", button.dataset.skillTab === name));
       document.querySelectorAll("[data-skill-view]").forEach((view) => view.classList.toggle("is-active", view.dataset.skillView === name));
+    });
+    window.requestAnimationFrame(() => {
+      window.OmniUI?.syncGooeySegmented?.("skill-tabs");
+      if (name === "library") window.OmniUI?.syncGooeySegmented?.("skill-filters", true);
     });
     if (name === "library") loadSkills();
   }
@@ -448,73 +474,54 @@ tags: [desktop]
   }
 
   function renderAssistantMessageBody(content, messageIndex, isLatest, contextRefs = [], completionEvidence = null, contextVerified = false) {
-    const contextHtml = Array.isArray(contextRefs) && contextRefs.length ? `
-      <details class="plan-context">
-        <summary>${contextVerified ? "Personal context supplied to the planner" : "Related personal context"} (${contextRefs.length})</summary>
-        <ul>${contextRefs.map((ref) => `
-          <li><span>${escapeHtml(ref.label || "")}</span><small>${escapeHtml(ref.source || "")}</small></li>
-        `).join("")}</ul>
-      </details>
-    ` : "";
+    const contextHtml = Array.isArray(contextRefs) && contextRefs.length
+      ? window.OmniUI.renderContextTrayHtml({
+          summaryText: contextVerified ? "Personal context supplied to the planner" : "Related personal context",
+          count: contextRefs.length,
+          badgeLabel: contextVerified ? "Grounded" : "Reference",
+          tone: "context",
+          iconId: "i-spark",
+          items: contextRefs.map((ref) => ({ label: ref.label || "", source: ref.source || "" })),
+          escapeHtml,
+        })
+      : "";
     const plan = extractPlanCardData(content);
     if (!plan) {
-      const evidenceHtml = completionEvidence && ["visual", "operator", "inconclusive"].includes(completionEvidence.source) ? `
-        <details class="completion-evidence">
-          <summary>Completion check: ${escapeHtml(completionEvidence.source)}</summary>
-          <p>${escapeHtml(completionEvidence.evidence || "No detailed evidence recorded.")}</p>
-          ${Array.isArray(completionEvidence.criteria) && completionEvidence.criteria.length ? `<ul>${completionEvidence.criteria.map((check) =>
-            `<li>${check.met ? "✓" : "○"} ${escapeHtml(check.evidence || "No visible evidence")}</li>`).join("")}</ul>` : ""}
-        </details>` : "";
+      const evidenceHtml = completionEvidence && ["visual", "operator", "inconclusive"].includes(completionEvidence.source)
+        ? window.OmniUI.renderContextTrayHtml({
+            extraClass: "completion-evidence",
+            summaryText: `Completion check: ${completionEvidence.source}`,
+            badgeLabel: completionEvidence.source === "visual" ? "Visual proof" : "Verified",
+            tone: "evidence",
+            iconId: "i-check",
+            summaryLead: completionEvidence.evidence || "No detailed evidence recorded.",
+            items: Array.isArray(completionEvidence.criteria)
+              ? completionEvidence.criteria.map((check) => ({
+                  label: `${check.met ? "✓" : "○"} ${check.evidence || "No visible evidence"}`,
+                  statusTone: check.met ? "ok" : "neutral",
+                }))
+              : [],
+            escapeHtml,
+          })
+        : "";
       return renderMarkdown(content) + contextHtml + evidenceHtml;
     }
 
     const prefaceHtml = plan.preface ? renderMarkdown(plan.preface) : "";
     const outroHtml = plan.outro ? renderMarkdown(plan.outro) : "";
 
-    const stepsHtml = plan.steps.map((step, idx) => `
-      <li class="plan-card-step-item">
-        <span class="plan-card-step-num">${idx + 1}</span>
-        <span class="plan-card-step-text">${inlineMarkdown(step)}</span>
-      </li>
-    `).join("");
-
-    const outputHtml = plan.expectedOutput ? `
-      <div class="plan-card-output">
-        <strong>Expected Output:</strong>
-        <span>${escapeHtml(plan.expectedOutput)}</span>
-      </div>
-    ` : "";
-    const criteriaHtml = plan.successCriteria.length ? `
-      <div class="plan-card-criteria"><strong>Success criteria</strong><ul>
-        ${plan.successCriteria.map((criterion) => `<li>${escapeHtml(criterion)}</li>`).join("")}
-      </ul></div>
-    ` : "";
-
-    const cardHtml = `
-      <div class="message-plan-card">
-        <div class="plan-card-header">
-          <div class="plan-card-title-group">
-            <span class="plan-card-icon"><svg><use href="#i-terminal" /></svg></span>
-            <strong>Proposed Action Plan</strong>
-          </div>
-          <span class="plan-card-budget">Planner budget: ${plan.prescribedSteps} steps</span>
-        </div>
-        <div class="plan-card-body">
-          <ol class="plan-card-steps">
-            ${stepsHtml}
-          </ol>
-          ${outputHtml}
-          ${criteriaHtml}
-          ${contextHtml}
-        </div>
-        <div class="plan-card-footer">
-          <button class="plan-card-execute" data-plan-index="${messageIndex}" data-execute="true" type="button">
-            <svg><use href="#i-play" /></svg>
-            <span>Execute Plan</span>
-          </button>
-        </div>
-      </div>
-    `;
+    const cardHtml = window.OmniUI.renderPlanCardHtml({
+      title: "Proposed Action Plan",
+      steps: plan.steps,
+      expectedOutput: plan.expectedOutput,
+      successCriteria: plan.successCriteria,
+      prescribedSteps: plan.prescribedSteps,
+      contextHtml,
+      executeAttrHtml: `data-plan-index="${messageIndex}" data-execute="true"`,
+      executeLabel: "Execute Plan",
+      escapeHtml,
+      inlineFormatter: inlineMarkdown,
+    });
 
     return `${prefaceHtml}${cardHtml}${outroHtml}`;
   }
@@ -522,8 +529,9 @@ tags: [desktop]
   function renderConversation(data) {
     const history = Array.isArray(data.chat_history) ? data.chat_history : [];
     const planning = data.planning_chat_id === data.active_chat_id;
+    const chatWorking = planning || (isSelectedExecution(data) && isLiveWorking(data));
     const activity = data.planner_activity || "Thinking...";
-    const signature = JSON.stringify([data.active_chat_id, history, planning, activity, data.recovery]);
+    const signature = JSON.stringify([data.active_chat_id, history, planning, chatWorking, activity, data.recovery]);
     if (state.renderSignatures.conversation === signature) return;
     const scroller = $("chat-scroll");
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
@@ -533,9 +541,13 @@ tags: [desktop]
     $("chat-empty").hidden = history.some((message) => message.role === "user") || planning;
 
     let latestPlanIndex = -1;
+    let lastAssistantIndex = -1;
     history.forEach((msg, idx) => {
-      if (msg.role === "assistant" && extractPlanCardData(msg.content)) {
-        latestPlanIndex = idx;
+      if (msg.role === "assistant") {
+        lastAssistantIndex = idx;
+        if (extractPlanCardData(msg.content)) {
+          latestPlanIndex = idx;
+        }
       }
     });
 
@@ -546,11 +558,29 @@ tags: [desktop]
         ? renderAssistantMessageBody(message.content, messageIndex, isLatest, message.context_refs, message.completion_evidence, message.context_receipts_verified)
         : renderMarkdown(message.content);
       const receipts = role === "assistant" && Array.isArray(message.tool_receipts) && message.tool_receipts.length
-        ? `<details class="plan-context"><summary>Tool receipts (${message.tool_receipts.length})</summary><ul>${message.tool_receipts.map((receipt) =>
-          `<li><span>${escapeHtml(receipt.name)}: ${receipt.ok ? "returned successfully" : "failed"}</span><small>${receipt.artifact_sha256 ? "File SHA-256 " + escapeHtml(receipt.artifact_sha256.slice(0, 12)) + " · " : ""}Result fingerprint ${escapeHtml(receipt.result_sha256?.slice(0, 12) || "")} · ${escapeHtml(receipt.elapsed_ms)} ms</small></li>`
-        ).join("")}</ul><p>Receipts show tool dispatch and returned status. They do not prove an external outcome.</p></details>`
+        ? window.OmniUI.renderContextTrayHtml({
+            summaryText: "Tool receipts",
+            count: message.tool_receipts.length,
+            badgeLabel: message.tool_receipts.length === 1 ? "1 tool run" : `${message.tool_receipts.length} tools run`,
+            tone: "tools",
+            iconId: "i-terminal",
+            items: message.tool_receipts.map((receipt) => ({
+              label: receipt.name || "Tool",
+              status: receipt.ok ? "returned successfully" : "failed",
+              ok: Boolean(receipt.ok),
+              source: `${receipt.artifact_sha256 ? "File SHA-256 " + receipt.artifact_sha256.slice(0, 12) + " · " : ""}Result fingerprint ${(receipt.result_sha256 || "").slice(0, 12)} · ${receipt.elapsed_ms} ms`,
+            })),
+            note: "Receipts show tool dispatch and returned status. They do not prove an external outcome.",
+            escapeHtml,
+          })
         : "";
-      return `<article class="message is-${role}"><div class="message-avatar" aria-hidden="true">${role === "user" ? "You" : "O"}</div><div class="message-body">${bodyHtml}${receipts}</div></article>`;
+      const copyBar = role === "assistant" && message.content
+        ? `<div class="message-meta-bar"><button type="button" class="message-copy-btn" data-copy-message data-copy-text="${escapeHtml(message.content)}">Copy</button></div>`
+        : "";
+      const avatarHtml = role === "user"
+        ? `<div class="message-avatar" aria-hidden="true">You</div>`
+        : `<div class="message-avatar"><span class="message-avatar-slot" data-avatar-key="chat-${escapeHtml(data.active_chat_id || "default")}-${messageIndex}" data-avatar-state="${(!planning && chatWorking && messageIndex === lastAssistantIndex) ? "working" : "default"}">O</span></div>`;
+      return `<article class="message is-${role}">${avatarHtml}<div class="message-body">${bodyHtml}${receipts}${copyBar}</div></article>`;
     });
     if (data.recovery && Array.isArray(data.recovery.actions)) {
       const actions = data.recovery.actions.map(item =>
@@ -559,24 +589,14 @@ tags: [desktop]
       messages.unshift(`<section class="recovery-card"><strong>Recovery checkpoint</strong><p>The previous run ${escapeHtml(data.recovery.prior_status || "stopped")}. These recorded inputs are not proof of the result; the new plan must inspect the current state.</p>${actions ? `<details><summary>Recorded inputs</summary><ul>${actions}</ul></details>` : "<p>No input checkpoint was recorded.</p>"}</section>`);
     }
     if (planning) {
-      const isSearch = /search|browse|web/i.test(activity);
-      const isRead = /read|page|article/i.test(activity);
-      const isFile = /file|find|local/i.test(activity);
-      const isSynth = /synth|answer|prose/i.test(activity);
-      let iconBadge = '<span class="thinking-pulse-dot" aria-hidden="true"></span>';
-      if (isSearch) {
-        iconBadge = `<span class="thinking-badge-icon">${icon("search")}</span>`;
-      } else if (isRead || isFile) {
-        iconBadge = `<span class="thinking-badge-icon">${icon("file")}</span>`;
-      } else if (isSynth) {
-        iconBadge = `<span class="thinking-badge-icon">${icon("spark")}</span>`;
-      }
+      const orbState = window.OmniUI?.mapActivityToOrbState?.("planning", activity, "") || "weaving";
       messages.push(`
         <article class="message is-assistant is-pending">
-          <div class="message-avatar" aria-hidden="true">O</div>
+          <div class="message-avatar"><span class="message-avatar-slot" data-avatar-key="chat-${escapeHtml(data.active_chat_id || "default")}-pending" data-avatar-state="working">O</span></div>
           <div class="message-body message-thinking">
             <div class="thinking-progress-pill" aria-live="polite">
-              ${iconBadge}
+              <span class="thinking-orb-slot" id="chat-thinking-orb" data-orb-state="${escapeHtml(orbState)}" aria-hidden="true"><span class="thinking-pulse-dot"></span></span>
+              <span class="thinking-phase-tag">Planning</span>
               <span class="thinking-label">${escapeHtml(activity)}</span>
               <span class="thinking-shimmer" aria-hidden="true"></span>
             </div>
@@ -588,6 +608,19 @@ tags: [desktop]
       `);
     }
     $("conversation").innerHTML = messages.join("");
+    window.OmniUI?.syncChatAvatars?.($("conversation"));
+    const orbSlot = $("chat-thinking-orb");
+    if (planning && orbSlot && window.OmniUI?.mountOrUpdateOrb) {
+      window.OmniUI.mountOrUpdateOrb(orbSlot, "chat-thinking", {
+        state: orbSlot.dataset.orbState || "weaving",
+        size: 20,
+        cssSize: 20,
+        theme: "light",
+        decorative: true,
+      });
+    } else if (!planning) {
+      window.OmniUI?.destroyOrb?.("chat-thinking");
+    }
     if (previousChat !== data.active_chat_id || nearBottom) window.requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
   }
 
@@ -622,24 +655,47 @@ tags: [desktop]
       title = "Stopped"; detail = "No more actions will start."; symbol = icon("stop");
     }
     $("execution-summary").dataset.tone = tone;
-    $("execution-summary").innerHTML = `<div class="summary-icon">${symbol}</div><div><strong>${escapeHtml(title)}</strong><p>${escapeHtml(detail)}</p></div>${elapsed && activeSelected ? `<time>${escapeHtml(elapsed)}</time>` : ""}`;
+    const summaryLiveOrb = activeSelected && (phase === "planning" || phase === "thinking" || phase === "acting" || phase === "verifying");
+    $("execution-summary").innerHTML = `<div class="summary-icon" id="exec-summary-icon">${summaryLiveOrb ? '<span class="thinking-orb-slot" id="exec-summary-orb" aria-hidden="true"></span>' : symbol}</div><div><strong>${escapeHtml(title)}</strong><p>${escapeHtml(detail)}</p></div>${elapsed && activeSelected ? `<time>${escapeHtml(elapsed)}</time>` : ""}`;
+    if (summaryLiveOrb && $("exec-summary-orb") && window.OmniUI?.mountOrUpdateOrb) {
+      window.OmniUI.mountOrUpdateOrb($("exec-summary-orb"), "exec-summary", {
+        state: window.OmniUI.mapActivityToOrbState(phase, data.current_action || detail, ""),
+        size: 20,
+        cssSize: 20,
+        theme: "light",
+        decorative: true,
+      });
+    } else {
+      window.OmniUI?.destroyOrb?.("exec-summary");
+    }
     $("execution-subtitle").textContent = title;
 
     const plan = data.active_plan;
-    $("approval").hidden = !plan;
+    const highRisk = Boolean(plan?.risk?.requires_explicit_acknowledgement);
+    const hasChatPlanCard = Boolean($("conversation")?.querySelector(".message-plan-card"));
+    const compactApproval = Boolean(plan && hasChatPlanCard && highRisk);
+    $("approval").hidden = !plan || (hasChatPlanCard && !highRisk);
+    $("approval").classList.toggle("is-compact", compactApproval);
     if (plan) {
-      $("plan-copy").innerHTML = renderMarkdown(plan.plan);
-      const highRisk = Boolean(plan.risk?.requires_explicit_acknowledgement);
-      $("risk-badge").textContent = highRisk ? "Review" : "Ready";
-      $("risk-badge").dataset.tone = highRisk ? "attention" : "success";
+      $("plan-copy").innerHTML = compactApproval ? "" : renderMarkdown(plan.plan);
+      $("risk-badge").hidden = !highRisk;
+      $("risk-badge").textContent = highRisk ? "Review" : "";
+      $("risk-badge").dataset.tone = highRisk ? "attention" : "";
       $("risk-ack-wrap").hidden = !highRisk;
       $("risk-copy").textContent = highRisk ? (plan.risk.reasons || []).join(", ") : "";
       $("run-plan").disabled = highRisk && !$("risk-ack").checked;
     }
 
-    const needsInput = (phase === "hitl" || Boolean(data.hitl_question)) && activeSelected;
+    const intervention = data.intervention || data.execution_live?.intervention;
+    const needsInput = (phase === "hitl" || Boolean(data.hitl_question) || Boolean(intervention)) && activeSelected;
     $("operator-request").hidden = !needsInput;
-    if (needsInput) $("operator-question").textContent = data.hitl_question || data.current_action || "Please review the current screen.";
+    if (needsInput) {
+      $("operator-question").textContent = intervention?.question || data.hitl_question || data.current_action || "Please review the current screen.";
+      const isApproval = ["approval", "completion"].includes(intervention?.kind);
+      if ($("operator-approval-actions")) $("operator-approval-actions").hidden = !isApproval;
+      if ($("operator-form")) $("operator-form").hidden = isApproval;
+      if ($("operator-input")) $("operator-input").type = intervention?.kind === "secret" ? "password" : "text";
+    }
 
     const steps = Array.isArray(data.steps) ? data.steps : [];
     $("activity-count").textContent = `${steps.length} ${steps.length === 1 ? "action" : "actions"}`;
@@ -663,7 +719,11 @@ tags: [desktop]
     $("screen-evidence").hidden = !show;
     if (!show) return;
     const source = `data:image/jpeg;base64,${state.currentScreen}`;
-    if ($("latest-screen").src !== source) $("latest-screen").src = source;
+    if (window.OmniUI?.revealEvidenceFrame) {
+      window.OmniUI.revealEvidenceFrame($("latest-screen"), $("screen-reveal-canvas"), source, $("screen-stamp"));
+    } else if ($("latest-screen").src !== source) {
+      $("latest-screen").src = source;
+    }
     $("screen-step").textContent = state.currentScreenStep ? `Action ${state.currentScreenStep}` : "";
   }
 
@@ -674,14 +734,17 @@ tags: [desktop]
     const hasText = Boolean($("composer-input").value.trim());
 
     if (isHitl) {
+      window.OmniUI?.setComposerBeamActive?.(false);
       $("send-message").disabled = true;
       $("composer-input").disabled = true;
+      if ($("composer-skill-chip")) $("composer-skill-chip").disabled = true;
       $("composer-input").placeholder = "Respond using the review card";
       $("composer-hint").textContent = "Your response applies only to the pending action.";
       return;
     }
 
     const planning = Boolean(data.planning_chat_id);
+    window.OmniUI?.setComposerBeamActive?.(planning || isLiveWorking(data));
     $("stop-planning").hidden = !planning;
     $("stop-planning").disabled = Boolean(data.planning_stopping);
     $("stop-planning").textContent = data.planning_stopping ? "Stopping…" : "Stop planning";
@@ -689,6 +752,7 @@ tags: [desktop]
     const blocked = isLiveWorking(data) || planning;
     $("send-message").disabled = blocked || !hasText;
     $("composer-input").disabled = blocked;
+    if ($("composer-skill-chip")) $("composer-skill-chip").disabled = blocked;
     $("composer-input").placeholder = blocked ? "Finish the current task before sending another message" : "Ask OmniVLA to do something on your computer";
     $("composer-hint").textContent = blocked ? "One task runs at a time on this computer" : "Enter to send · Shift Enter for a new line";
   }
@@ -920,6 +984,63 @@ tags: [desktop]
     }));
   }
 
+  function renderLiveTaskBanner(data) {
+    const banner = $("live-task-banner");
+    const copy = $("live-task-copy");
+    const viewBtn = $("view-live-task");
+    const stopBtn = $("stop-live-task");
+    if (!banner || !copy) return;
+
+    const live = data?.execution_live || {};
+    const liveWorking = isLiveWorking(data);
+    const planningChatId = data?.planning_chat_id || null;
+    const targetChatId = liveWorking ? live.execution_chat_id : planningChatId;
+    const awayFromTask = Boolean(
+      targetChatId && (targetChatId !== data?.active_chat_id || state.workspace !== "chat")
+    );
+    banner.hidden = !awayFromTask;
+    if (!awayFromTask) {
+      banner.dataset.targetChatId = "";
+      window.OmniUI?.destroyOrb?.("live-task");
+      return;
+    }
+    banner.dataset.targetChatId = targetChatId;
+    const targetChat = (data?.chats || []).find((c) => c.id === targetChatId);
+    const chatTitle = targetChat?.title || "another chat";
+    const bannerOrbEl = $("live-task-orb");
+    if (liveWorking) {
+      const action = live.current_action || formatAction(live.phase) || "Working";
+      copy.textContent = `Running in "${chatTitle}": ${action}`;
+      if (bannerOrbEl && window.OmniUI?.mountOrUpdateOrb) {
+        window.OmniUI.mountOrUpdateOrb(bannerOrbEl, "live-task", {
+          state: window.OmniUI.mapActivityToOrbState(live.phase, action, ""),
+          size: 20,
+          cssSize: 20,
+          theme: "light",
+          decorative: true,
+        });
+      }
+    } else {
+      const activity = data?.planner_activity || "Preparing a plan";
+      copy.textContent = `Planning in "${chatTitle}": ${activity}`;
+      if (bannerOrbEl && window.OmniUI?.mountOrUpdateOrb) {
+        window.OmniUI.mountOrUpdateOrb(bannerOrbEl, "live-task", {
+          state: window.OmniUI.mapActivityToOrbState("planning", activity, ""),
+          size: 20,
+          cssSize: 20,
+          theme: "light",
+          decorative: true,
+        });
+      }
+    }
+    const stopping = live.phase === "stopping" || Boolean(data?.planning_stopping);
+    if (stopBtn) {
+      stopBtn.disabled = stopping;
+      stopBtn.textContent = stopping ? "Stopping…" : "Stop";
+    }
+    if (viewBtn) viewBtn.hidden = state.workspace === "chat" && targetChatId === data?.active_chat_id;
+  }
+
   function updateExecutionVisibility(data) {
     const activeSelected = isSelectedExecution(data) && isLiveWorking(data);
     const chat = (data.chats || []).find((item) => item.id === data.active_chat_id) || {};
@@ -933,9 +1054,15 @@ tags: [desktop]
     document.body.classList.toggle("has-executable-task", hasExecutableTask);
     document.body.classList.toggle("is-executing", isExecuting);
 
-    if (isExecuting || isHitl) {
+    if (isHitl) {
+      state.userClosedExecutionChatId = null;
       document.body.classList.remove("execution-closed");
+    } else if (isExecuting) {
+      if (state.userClosedExecutionChatId !== data.active_chat_id) {
+        document.body.classList.remove("execution-closed");
+      }
     } else if (!hasExecutableTask) {
+      state.userClosedExecutionChatId = null;
       document.body.classList.add("execution-closed");
     }
 
@@ -944,12 +1071,14 @@ tags: [desktop]
       const isClosed = document.body.classList.contains("execution-closed");
       toggleBtn.setAttribute("aria-expanded", String(!isClosed));
     }
+    syncPanelInertness();
   }
 
   function renderStatus(data) {
     state.status = data;
     document.body.dataset.executionTone = phaseTone(data.phase || data.status);
     updateExecutionVisibility(data);
+    renderLiveTaskBanner(data);
     renderSidebar(data);
     renderHeader(data);
     renderConversation(data);
@@ -958,6 +1087,7 @@ tags: [desktop]
     renderLocalState(data);
     renderSettings(data);
     renderIntervention(data);
+    window.OmniUI?.syncHeroState?.(isLiveWorking(data) || Boolean(data.planning_chat_id));
   }
 
   async function fetchStatus() {
@@ -1088,7 +1218,6 @@ tags: [desktop]
       await fetchStatus();
       if (executeNow) {
         document.body.classList.remove("execution-closed");
-        if ($("risk-ack")) $("risk-ack").checked = true;
         await runPlan();
       } else {
         document.body.classList.remove("execution-closed");
@@ -1464,8 +1593,12 @@ tags: [desktop]
     state.latestIntelligentSkill = skill;
     const placeholder = $("intel-preview-placeholder");
     const card = $("intel-preview-card");
-    if (placeholder) placeholder.hidden = true;
-    if (card) card.hidden = false;
+    if (window.OmniUI?.setIntelResultRevealed) {
+      window.OmniUI.setIntelResultRevealed(true, $("generate-intel-skill"));
+    } else {
+      if (placeholder) placeholder.hidden = true;
+      if (card) card.hidden = false;
+    }
 
     if ($("preview-skill-title")) $("preview-skill-title").textContent = skill.title || skill.name;
     if ($("preview-skill-slug")) $("preview-skill-slug").textContent = `@${skill.name}`;
@@ -1521,7 +1654,18 @@ tags: [desktop]
     const spinnerText = $("intel-spinner-text");
 
     if (generateBtn) generateBtn.disabled = true;
-    if (spinner) spinner.hidden = false;
+    if (spinner) {
+      spinner.hidden = false;
+      if ($("intel-spinner-orb") && window.OmniUI?.mountOrUpdateOrb) {
+        window.OmniUI.mountOrUpdateOrb($("intel-spinner-orb"), "intel-spinner", {
+          state: captureScreen ? "shaping" : "composing",
+          size: 20,
+          cssSize: 20,
+          theme: "light",
+          decorative: true,
+        });
+      }
+    }
     if (spinnerText) {
       spinnerText.textContent = captureScreen
         ? "Grounding with screen landmarks & synthesizing procedural skill…"
@@ -1698,7 +1842,20 @@ tags: [desktop]
         selectPlan(choice.dataset.planIndex, executeNow);
       }
     });
-    $("open-sidebar")?.addEventListener("click", () => { document.body.classList.add("sidebar-open"); if ($("sidebar-scrim")) $("sidebar-scrim").hidden = false; });
+    $("open-sidebar")?.addEventListener("click", () => { document.body.classList.add("sidebar-open"); if ($("sidebar-scrim")) $("sidebar-scrim").hidden = false; syncPanelInertness(); });
+    const setSidebarCollapsed = (collapsed) => {
+      document.body.classList.toggle("sidebar-collapsed", collapsed);
+      $("toggle-sidebar")?.setAttribute("aria-expanded", String(!collapsed));
+      try { window.localStorage.setItem("omnivla-sidebar-collapsed", collapsed ? "1" : "0"); } catch (_) {}
+      const sidebar = $("sidebar");
+      if (sidebar && !window.matchMedia("(max-width: 700px)").matches) {
+        if (collapsed) sidebar.setAttribute("inert", "");
+        else sidebar.removeAttribute("inert");
+      }
+    };
+    $("toggle-sidebar")?.addEventListener("click", () => {
+      setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed"));
+    });
     $("close-sidebar")?.addEventListener("click", closeMobileSidebar);
     $("sidebar-scrim")?.addEventListener("click", closeMobileSidebar);
     $("open-skills")?.addEventListener("click", () => openWorkspace("skills"));
@@ -1757,12 +1914,25 @@ tags: [desktop]
     $("toggle-execution")?.addEventListener("click", () => {
       document.body.classList.toggle("execution-closed");
       const isClosed = document.body.classList.contains("execution-closed");
+      state.userClosedExecutionChatId = isClosed ? (state.status?.active_chat_id || null) : null;
       $("toggle-execution")?.setAttribute("aria-expanded", String(!isClosed));
+      syncPanelInertness();
     });
     $("close-execution")?.addEventListener("click", () => {
       document.body.classList.add("execution-closed");
+      state.userClosedExecutionChatId = state.status?.active_chat_id || null;
       $("toggle-execution")?.setAttribute("aria-expanded", "false");
+      syncPanelInertness();
     });
+    $("view-live-task")?.addEventListener("click", async () => {
+      const targetId = $("live-task-banner")?.dataset.targetChatId;
+      if (targetId && targetId !== state.status?.active_chat_id) {
+        await switchChat(targetId);
+      } else {
+        openWorkspace("chat");
+      }
+    });
+    $("stop-live-task")?.addEventListener("click", stopRun);
     $("delete-chat")?.addEventListener("click", () => deleteChat());
     $("retry-chat")?.addEventListener("click", retryChat);
     $("risk-ack")?.addEventListener("change", () => { state.renderSignatures.execution = null; if (state.status) renderExecution(state.status); });
@@ -1777,9 +1947,13 @@ tags: [desktop]
     $("pause-run")?.addEventListener("click", togglePause);
     $("stop-run")?.addEventListener("click", stopRun);
     $("stop-planning")?.addEventListener("click", stopRun);
+    $("operator-approve")?.addEventListener("click", () => answerIntervention("approve"));
+    $("operator-deny")?.addEventListener("click", () => answerIntervention("deny"));
     $("operator-form")?.addEventListener("submit", async (event) => {
       event.preventDefault(); const response = $("operator-input")?.value.trim(); if (!response) return;
-      try { await api("/api/hitl_submit", { method: "POST", body: { response } }); if ($("operator-input")) $("operator-input").value = ""; await fetchStatus(); }
+      const request = pendingIntervention || state.status?.intervention;
+      if (!request) { toast("No active request is waiting for input.", true); return; }
+      try { await api("/api/hitl_submit", { method: "POST", body: { ...request, response } }); if ($("operator-input")) $("operator-input").value = ""; await fetchStatus(); }
       catch (error) { toast(error.message, true); }
     });
 
@@ -1793,6 +1967,17 @@ tags: [desktop]
       chip.classList.add("is-active");
       state.skillDomainFilter = chip.dataset.filter || "all";
       renderSkills();
+      window.OmniUI?.syncGooeySegmented?.("skill-filters");
+    });
+    $("composer-skill-chip")?.addEventListener("click", () => {
+      const input = $("composer-input");
+      if (!input || input.disabled) return;
+      const prefix = input.value && !/\s$/.test(input.value) ? " @" : "@";
+      input.value = `${input.value}${prefix}`;
+      input.focus();
+      input.selectionStart = input.selectionEnd = input.value.length;
+      resizeComposer();
+      handleComposerAutocomplete();
     });
     $("skill-list")?.addEventListener("click", (event) => {
       const card = event.target.closest("[data-skill-name]");
@@ -1873,20 +2058,43 @@ parameters:
 
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") { event.preventDefault(); createChat(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        $("toggle-sidebar")?.click();
+      }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "e") {
         event.preventDefault();
         document.body.classList.toggle("execution-closed");
         const isClosed = document.body.classList.contains("execution-closed");
         $("toggle-execution")?.setAttribute("aria-expanded", String(!isClosed));
       }
-      if (event.key === "Escape" && isSelectedExecution(state.status) && isLiveWorking(state.status)) stopRun();
+      if (event.key === "Escape") {
+        if ($("chat-menu") && !$("chat-menu").hidden) { $("chat-menu").hidden = true; state.menuChatId = null; return; }
+        if (document.body.classList.contains("sidebar-open")) { closeMobileSidebar(); return; }
+        if (isSelectedExecution(state.status) && isLiveWorking(state.status)) stopRun();
+      }
     });
+    window.addEventListener("resize", syncPanelInertness);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { window.clearTimeout(state.pollTimer); fetchStatus(); } });
   }
 
   async function init() {
     if (window.matchMedia("(max-width: 900px)").matches) document.body.classList.add("execution-closed");
+    try {
+      if (window.localStorage.getItem("omnivla-sidebar-collapsed") === "1" && !window.matchMedia("(max-width: 700px)").matches) {
+        document.body.classList.add("sidebar-collapsed");
+        $("toggle-sidebar")?.setAttribute("aria-expanded", "false");
+        $("sidebar")?.setAttribute("inert", "");
+      }
+    } catch (_) {}
     bindEvents();
+    window.OmniUI?.initEmptyHero?.($("chat-empty-hero"), false);
+    window.OmniUI?.initComposerBeam?.($("composer-beam"));
+    window.OmniUI?.initInterventionBeam?.($("intervention-beam"));
+    window.OmniUI?.initGooeySegmented?.(document.querySelector(".utility-tabs"), "skill-tabs", { itemSelector: "[data-skill-tab]", fill: "#1f1f1d", blur: 5 });
+    window.OmniUI?.initGooeySegmented?.($("library-filters"), "skill-filters", { itemSelector: ".filter-chip", fill: "#1f1f1d", blur: 4 });
+    window.OmniUI?.initIntelResultWave?.($("intel-result-wave-stage"), $("intel-preview-placeholder"), $("intel-preview-card"));
+    window.OmniUI?.attachCopyDelegation?.($("conversation"));
     resizeComposer();
     loadSkills();
     await fetchStatus();

@@ -4,22 +4,30 @@ import re
 
 import requests
 
+from cogniagent.config import config
+
 PLANNER_CONTEXT_TOKENS = 2048
 TRUNCATION = "\n[Evidence truncated to fit context; omitted content is not verified.]\n"
 
 
+def _planner_server_root() -> str:
+    raw = str(getattr(config.llm, "planner_url", "http://127.0.0.1:8090/v1") or "http://127.0.0.1:8090/v1").strip().rstrip("/")
+    return raw[:-3] if raw.endswith("/v1") else raw
+
+
 def count_planner_tokens(messages):
     """Count the actual server chat template, including model special tokens."""
+    base = _planner_server_root()
     try:
         with requests.Session() as session:
             session.trust_env = False
-            rendered = session.post("http://127.0.0.1:8090/apply-template",
+            rendered = session.post(f"{base}/apply-template",
                                     json={"messages": messages}, timeout=5)
             rendered.raise_for_status()
             prompt = rendered.json()["prompt"]
             if not isinstance(prompt, str):
                 raise ValueError("Invalid template response")
-            tokenized = session.post("http://127.0.0.1:8090/tokenize",
+            tokenized = session.post(f"{base}/tokenize",
                 json={"content": prompt, "add_special": True, "parse_special": True}, timeout=5)
             tokenized.raise_for_status()
             tokens = tokenized.json()["tokens"]

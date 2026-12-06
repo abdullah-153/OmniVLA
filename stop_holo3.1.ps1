@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Stops the llama-server process associated with the Holo-3.1-9B VLM server.
+    Stops the llama-server process associated with the Holo-3.1-4B VLM server.
 .PARAMETER LogDir
     Directory containing logs and the active PID file (defaults to $PSScriptRoot/logs).
 #>
@@ -14,7 +14,7 @@ $PidFile = Join-Path $LogDir "llama_server.pid"
 $TargetProcess = $null
 
 Write-Host "========================================="
-Write-Host " Holo-3.1-9B Server Stopper Tool"
+Write-Host " Holo-3.1-4B Server Stopper Tool"
 Write-Host "========================================="
 
 # 1. Resolve Process from PID File

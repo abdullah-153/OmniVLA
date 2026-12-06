@@ -427,7 +427,7 @@ def synthesize_task_summary(
                     "temperature": 0.3,
                     "max_tokens": 180,
                 }
-                resp = requests.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload, timeout=30.0)
+                resp = requests.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload, timeout=(0.5, 30.0))
                 if resp.status_code == 200:
                     answer = resp.json()["choices"][0]["message"].get("content", "").strip()
                     if answer and not any(answer.lower().startswith(p) for p in monologue_starters):
@@ -583,13 +583,13 @@ def execute_agent_task(task, run_policy=None):
         
         def on_status_update(status, detail):
             if stop_requested:
-                raise Exception("Task stopped manually.")
+                return
             with status_lock:
                 paused = agent_status.get("paused", False)
             while paused:
                 if stop_requested:
-                    raise Exception("Task stopped manually during pause.")
-                time.sleep(0.2)
+                    return
+                time.sleep(0.1)
                 with status_lock:
                     paused = agent_status.get("paused", False)
                 
@@ -632,9 +632,16 @@ def execute_agent_task(task, run_policy=None):
                 agent_status["timing"][timing_key] = max(0, int(duration_ms))
                 agent_status["timing"]["updated_at"] = time.time()
 
-        agent.on_timing_sample = on_timing_update
+        agent.on_timing_update = on_timing_update
 
-        def on_critic_eval(step_num, eval_state, reason="", improved_prompt=""):
+        def on_critic_eval(step_or_payload, eval_state="", reason="", improved_prompt=""):
+            if isinstance(step_or_payload, dict):
+                step_num = step_or_payload.get("step", 0)
+                eval_state = step_or_payload.get("status", "CORRECT")
+                reason = step_or_payload.get("reason", "")
+                improved_prompt = step_or_payload.get("improved_prompt", "")
+            else:
+                step_num = step_or_payload
             with status_lock:
                 agent_status["critic_review"] = {
                     "step": step_num,
@@ -643,11 +650,11 @@ def execute_agent_task(task, run_policy=None):
                     "improved_prompt": improved_prompt
                 }
             
-        agent.on_critic_evaluation = on_critic_eval
+        agent.on_critic_update = on_critic_eval
 
         def on_step_complete(step_info):
             if stop_requested:
-                raise Exception("Task stopped manually.")
+                return
                 
             screenshot_b64 = step_info.get("screenshot_b64", "")
             if not screenshot_b64:
@@ -792,8 +799,7 @@ def execute_agent_task(task, run_policy=None):
             agent_status["phase"] = agent_status["status"]
             agent_status["phase_started_at"] = time.time()
             agent_status["current_action"] = "Task completed" if status == "success" else "Task needs attention"
-            with status_lock:
-                agent_status["ui_mode"] = "chat"
+            agent_status["ui_mode"] = "chat"
         
     except Exception as e:
         if stop_requested:

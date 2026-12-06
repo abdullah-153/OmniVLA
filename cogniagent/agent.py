@@ -77,6 +77,17 @@ class CogniAgent:
             time.sleep(0.1)
         return self._should_stop()
 
+    def _cancellable_sleep(self, duration: float) -> bool:
+        """Sleep in short slices so stop requests interrupt waiting promptly."""
+        remaining = max(0.0, float(duration))
+        while remaining > 0.0:
+            if self._should_stop():
+                return True
+            chunk = min(0.05, remaining)
+            time.sleep(chunk)
+            remaining -= chunk
+        return self._should_stop()
+
     def _ask(self, kind, question, action=None):
         if callable(self.request_intervention):
             return self.request_intervention(kind, question, action)
@@ -645,7 +656,10 @@ class CogniAgent:
             verification_started_at = time.time()
             self._notify("verifying", "Checking screen outcome")
             if self.config.perception.visual_verification_enabled:
-                time.sleep(0.5)
+                self._cancellable_sleep(0.5)
+                if self._should_stop():
+                    self._notify("stopped", "Emergency stop executed.")
+                    break
                 after_img, _ = self.vlm.capture_screen(for_vlm=False)
                 before_frame = np.array(vlm_result["screenshot"])
                 after_frame = np.array(after_img)

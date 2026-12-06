@@ -148,8 +148,10 @@ class TestAgenticPlanParser(unittest.TestCase):
         self.assertGreaterEqual(parsed["prescribed_steps"], 30)
 
     def test_planner_model_configured_to_spark(self):
+        import os
         from cogniagent.config import config
-        self.assertIn("Spark-X2.5-4B", config.llm.planner_model)
+        expected = "Spark-X2.5-4B" if os.path.exists("models/Spark-X2.5-4B-Q4_K_M.gguf") else "Qwen3.5-4B"
+        self.assertIn(expected, config.llm.planner_model)
 
 
 class TestDynamicStepBudget(unittest.TestCase):

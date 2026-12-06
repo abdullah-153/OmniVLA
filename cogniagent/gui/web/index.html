@@ -9,6 +9,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/assets/icons/omnivla-mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/assets/app.css?v=19" />
+    <link rel="stylesheet" href="/assets/components/omnivla-ui.css" />
     <title>OmniVLA</title>
   </head>
   <body class="execution-closed">
@@ -17,6 +18,7 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></symbol>
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
       <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8zM7 12h14" /></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></symbol>
       <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
@@ -72,15 +74,28 @@
         </div>
 
         <div class="sidebar-footer-card">
+          <div class="sidebar-runtime-state" title="Local assistant runtime status">
+            <span class="state-dot" id="local-state-dot" data-state="starting"></span>
+            <span id="local-state-label">Checking</span>
+          </div>
           <button class="sidebar-link" id="open-skills" type="button"><svg><use href="#i-spark" /></svg><span>Skills Studio</span></button>
           <button class="sidebar-link" id="open-settings" type="button"><svg><use href="#i-settings" /></svg><span>Settings &amp; Memory</span></button>
         </div>
       </aside>
 
       <div class="workspace" id="workspace">
+        <div class="live-task-banner" id="live-task-banner" role="status" aria-live="polite" hidden>
+          <span class="live-task-orb" id="live-task-orb" aria-hidden="true"><span class="live-task-dot"></span></span>
+          <span class="live-task-copy" id="live-task-copy"></span>
+          <div class="live-task-actions">
+            <button id="view-live-task" type="button">View chat</button>
+            <button id="stop-live-task" type="button">Stop</button>
+          </div>
+        </div>
         <section class="workspace-view is-active" data-workspace-view="chat">
           <header class="session-header">
             <button class="icon-button mobile-only" id="open-sidebar" type="button" aria-label="Open sidebar"><svg><use href="#i-menu" /></svg></button>
+            <button class="icon-button desktop-only" id="toggle-sidebar" type="button" title="Toggle sidebar (Ctrl B)" aria-label="Toggle sidebar" aria-expanded="true"><svg><use href="#i-sidebar" /></svg></button>
             <div class="session-title"><strong id="session-title">New chat</strong><span id="session-status">Ready</span></div>
             <div class="session-actions">
               <button class="icon-button" id="retry-chat" type="button" title="Retry this task" aria-label="Retry this task"><svg><use href="#i-retry" /></svg></button>
@@ -94,6 +109,7 @@
               <div class="chat-scroll" id="chat-scroll">
                 <div class="chat-content">
                   <section class="chat-empty" id="chat-empty">
+                    <div class="chat-empty-hero" id="chat-empty-hero" aria-hidden="true"></div>
                     <div class="chat-empty-badge">
                       <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6v6l4 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
                       <span>Desktop Intelligence</span>
@@ -137,15 +153,18 @@
 
               <div class="composer-wrap">
                 <div class="skill-autocomplete" id="skill-autocomplete" hidden></div>
-                <form class="composer" id="composer-form">
-                  <label class="sr-only" for="composer-input">Message</label>
-                  <textarea id="composer-input" rows="1" maxlength="8000" placeholder="Ask OmniVLA to do something on your computer (type @ to use a skill)"></textarea>
-                  <div class="composer-footer">
-                    <span class="composer-hint" id="composer-hint">Enter to send · Shift Enter for a new line</span>
-                    <button class="danger-button" id="stop-planning" type="button" hidden>Stop planning</button>
-                    <button class="send-button" id="send-message" type="submit" aria-label="Send message" disabled><svg><use href="#i-send" /></svg></button>
-                  </div>
-                </form>
+                <div class="composer-beam-shell" id="composer-beam">
+                  <form class="composer" id="composer-form">
+                    <label class="sr-only" for="composer-input">Message</label>
+                    <textarea id="composer-input" rows="1" maxlength="8000" placeholder="Ask OmniVLA to do something on your computer (type @ to use a skill)"></textarea>
+                    <div class="composer-footer">
+                      <button class="composer-skill-chip" id="composer-skill-chip" type="button" title="Browse @skills"><svg><use href="#i-spark" /></svg><span>Skills</span></button>
+                      <span class="composer-hint" id="composer-hint">Enter to send · Shift Enter for a new line</span>
+                      <button class="danger-button" id="stop-planning" type="button" hidden>Stop planning</button>
+                      <button class="send-button" id="send-message" type="submit" aria-label="Send message" disabled><svg><use href="#i-send" /></svg></button>
+                    </div>
+                  </form>
+                </div>
               </div>
             </section>
 
@@ -160,9 +179,9 @@
                   <button class="run-button" id="run-plan" type="button"><svg><use href="#i-play" /></svg><span>Run</span></button>
                 </section>
                 <section class="operator-request" id="operator-request" hidden>
-                  <svg><use href="#i-alert" /></svg><div><strong>Input needed</strong><p id="operator-question"></p><form id="operator-form"><input id="operator-input" maxlength="2000" placeholder="Type your response" /><button type="submit">Send</button></form></div>
+                  <svg><use href="#i-alert" /></svg><div><strong>Input needed</strong><p id="operator-question"></p><div class="operator-approval-actions" id="operator-approval-actions" hidden><button class="operator-approve-btn" id="operator-approve" type="button">Approve</button><button class="operator-deny-btn" id="operator-deny" type="button">Deny</button></div><form id="operator-form"><input id="operator-input" maxlength="2000" placeholder="Type your response" /><button type="submit">Send</button></form></div>
                 </section>
-                <section class="screen-evidence" id="screen-evidence" hidden><div class="section-heading"><h2>Latest screen</h2><span id="screen-step"></span></div><div class="screen-thumb"><img id="latest-screen" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="Latest screen used for this execution" /></div></section>
+                <section class="screen-evidence" id="screen-evidence" hidden><div class="section-heading"><h2>Latest screen</h2><span class="screen-stamp" id="screen-stamp"></span><span id="screen-step"></span></div><div class="screen-thumb"><img id="latest-screen" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="Latest screen used for this execution" /><canvas class="screen-reveal-canvas" id="screen-reveal-canvas" hidden aria-hidden="true"></canvas></div></section>
                 <section class="activity-section"><div class="section-heading"><h2>Activity</h2><span id="activity-count">0 actions</span></div><ol class="activity-list" id="activity-list"></ol><p class="panel-empty" id="activity-empty">Actions will appear here after the task starts.</p></section>
               </div>
               <footer class="execution-controls" id="execution-controls" hidden><button id="pause-run" type="button"><svg><use href="#i-pause" /></svg><span>Pause</span></button><button class="stop-button" id="stop-run" type="button"><svg><use href="#i-stop" /></svg><span>Stop</span></button></footer>
@@ -349,7 +368,7 @@
                       <span>Synthesize Intelligent Skill</span>
                     </button>
                     <div class="intel-spinner" id="intel-spinner" hidden>
-                      <span class="spinner"></span>
+                      <span class="thinking-orb-slot" id="intel-spinner-orb" aria-hidden="true"><span class="spinner"></span></span>
                       <strong id="intel-spinner-text">Synthesizing procedural skill…</strong>
                     </div>
                   </div>
@@ -357,13 +376,14 @@
               </section>
 
               <section class="intel-result-panel" aria-label="Generated Skill Preview">
-                <div class="intel-preview-placeholder" id="intel-preview-placeholder">
-                  <svg><use href="#i-spark" /></svg>
-                  <strong>No Skill Generated Yet</strong>
-                  <p>Define your workflow goal on the left and click "Synthesize Intelligent Skill". OmniVLA will generate a robust procedural skill with triggers, parameters, visual anchors, and failure recovery.</p>
-                </div>
+                <div class="intel-result-wave-stage" id="intel-result-wave-stage">
+                  <div class="intel-preview-placeholder" id="intel-preview-placeholder">
+                    <svg><use href="#i-spark" /></svg>
+                    <strong>No Skill Generated Yet</strong>
+                    <p>Define your workflow goal on the left and click "Synthesize Intelligent Skill". OmniVLA will generate a robust procedural skill with triggers, parameters, visual anchors, and failure recovery.</p>
+                  </div>
 
-                <div class="intel-preview-card" id="intel-preview-card" hidden>
+                  <div class="intel-preview-card" id="intel-preview-card" hidden>
                   <div class="intel-preview-header">
                     <div class="intel-preview-title-wrap">
                       <h3 id="preview-skill-title">Skill Title</h3>
@@ -408,6 +428,7 @@
                     <span class="badge-safe" id="preview-save-indicator">Saved to Library</span>
                     <button class="secondary-button" id="intel-open-lib" type="button">View in Library</button>
                   </div>
+                </div>
                 </div>
               </section>
             </div>
@@ -482,13 +503,17 @@
     </div>
 
     <section class="intervention-card" id="intervention-card" hidden aria-labelledby="intervention-title">
-      <h2 id="intervention-title">Your review is needed</h2>
-      <p id="intervention-question"></p>
-      <form id="intervention-form">
-        <label id="intervention-input-wrap"><span id="intervention-input-label">Response</span><input id="intervention-input" maxlength="2000" autocomplete="off" /></label>
-        <div class="intervention-actions"><button class="primary-button" id="intervention-approve" type="button">Approve</button><button class="danger-button" id="intervention-deny" type="button">Deny</button><button class="primary-button" id="intervention-send" type="submit">Send response</button></div>
-        <p id="intervention-error" role="status"></p>
-      </form>
+      <div class="intervention-beam-shell" id="intervention-beam">
+        <div class="intervention-surface">
+          <h2 id="intervention-title">Your review is needed</h2>
+          <p id="intervention-question"></p>
+          <form id="intervention-form">
+            <label id="intervention-input-wrap"><span id="intervention-input-label">Response</span><input id="intervention-input" maxlength="2000" autocomplete="off" /></label>
+            <div class="intervention-actions"><button class="primary-button" id="intervention-approve" type="button">Approve</button><button class="danger-button" id="intervention-deny" type="button">Deny</button><button class="primary-button" id="intervention-send" type="submit">Send response</button></div>
+            <p id="intervention-error" role="status"></p>
+          </form>
+        </div>
+      </div>
     </section>
     <section class="pairing-card" id="pairing-card" hidden aria-labelledby="pairing-title">
       <h2 id="pairing-title">Connect to your desktop</h2><p>Enter the pairing code shown in OmniVLA's desktop Settings. Codes expire after 15 minutes.</p>
@@ -496,6 +521,8 @@
     </section>
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
     <div class="chat-menu" id="chat-menu" hidden><button id="menu-delete-chat" type="button"><svg><use href="#i-trash" /></svg><span>Delete chat</span></button></div>
+    <script src="/assets/components/libraries-dev.js" defer></script>
+    <script src="/assets/components/omnivla-ui.js" defer></script>
     <script src="/assets/app.js?v=19" defer></script>
   </body>
 </html>

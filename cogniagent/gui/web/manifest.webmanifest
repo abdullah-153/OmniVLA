@@ -4,8 +4,8 @@
   "description": "A local desktop assistant.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#08090a",
-  "theme_color": "#08090a",
+  "background_color": "#fbfbfa",
+  "theme_color": "#fbfbfa",
   "icons": [
     {
       "src": "/assets/icons/omnivla-mark.svg",
