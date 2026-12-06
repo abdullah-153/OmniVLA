@@ -488,6 +488,54 @@ def synthesize_task_summary(
 
 
 
+def _pump_process_logs(proc, out_label, err_label):
+    """Forward Electron child stdout/stderr lines into the server log."""
+    def log_stream(stream, prefix):
+        try:
+            for line in iter(stream.readline, b""):
+                line_str = line.decode("utf-8", errors="ignore").strip()
+                if line_str:
+                    logging.info(f"[{prefix}] {line_str}")
+        except Exception:
+            pass
+
+    for stream, label in ((proc.stdout, out_label), (proc.stderr, err_label)):
+        if stream is None:
+            continue
+        thread = threading.Thread(target=log_stream, args=(stream, label), daemon=True)
+        thread.start()
+
+
+def _spawn_electron_app(app_dir, out_label, err_label):
+    """Launch an Electron workspace directory directly instead of wrapping via npm."""
+    electron_path = os.path.join("overlay-app", "node_modules", "electron", "dist", "electron.exe")
+    if os.path.exists(electron_path):
+        cmd = [electron_path, app_dir]
+    else:
+        npx_executable = shutil.which("npx.cmd") or shutil.which("npx") or "npx"
+        cmd = [npx_executable, "electron", app_dir]
+    popen_kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = 0x08000000
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    _pump_process_logs(proc, out_label, err_label)
+    return proc
+
+
+def start_desktop_overlay():
+    """Ensure the always-on-top execution overlay process is running."""
+    global overlay_process
+    if overlay_process is not None and overlay_process.poll() is None:
+        return overlay_process
+    logging.info("Starting desktop execution overlay...")
+    try:
+        overlay_process = _spawn_electron_app("overlay-app", "Overlay", "Overlay-Err")
+    except Exception as oe:
+        logging.error("Failed to start execution overlay: %s", oe)
+        overlay_process = None
+    return overlay_process
+
+
 def execute_agent_task(task, run_policy=None):
     global running_thread, stop_requested, recording_active, overlay_process
     recording_active = False
@@ -575,16 +623,7 @@ def execute_agent_task(task, run_policy=None):
             logging.info(f"Using cloud engine model_type: {model_type}, skipping local VLA llama-server startup.")
 
         if overlay_process is None or overlay_process.poll() is not None:
-            logging.info("Starting desktop execution overlay...")
-            try:
-                overlay_process = subprocess.Popen(
-                    [shutil.which("npm.cmd") or shutil.which("npm") or "npm", "start", "--prefix", "overlay-app"],
-                    creationflags=0x08000000,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except Exception as oe:
-                logging.error("Failed to start execution overlay: %s", oe)
+            start_desktop_overlay()
             
         global active_agent
         agent = CogniAgent()
@@ -1048,40 +1087,10 @@ def main():
             global console_process
             logging.info("Starting Electron dedicated console app...")
             try:
-                electron_path = os.path.join("overlay-app", "node_modules", "electron", "dist", "electron.exe")
-                if os.path.exists(electron_path):
-                    console_process = subprocess.Popen(
-                        [electron_path, "console-app"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                    )
-                else:
-                    npx_executable = shutil.which("npx.cmd") or shutil.which("npx") or "npx"
-                    console_process = subprocess.Popen(
-                        [npx_executable, "electron", "console-app"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                    )
-                
-                def log_stream(stream, prefix):
-                    try:
-                        for line in iter(stream.readline, b''):
-                            line_str = line.decode('utf-8', errors='ignore').strip()
-                            if line_str:
-                                logging.info(f"[{prefix}] {line_str}")
-                    except Exception:
-                        pass
-                
-                t_out = threading.Thread(target=log_stream, args=(console_process.stdout, "Electron"))
-                t_out.daemon = True
-                t_out.start()
-                
-                t_err = threading.Thread(target=log_stream, args=(console_process.stderr, "Electron-Err"))
-                t_err.daemon = True
-                t_err.start()
-                
+                console_process = _spawn_electron_app("console-app", "Electron", "Electron-Err")
             except Exception as e:
                 logging.error(f"Failed to launch Electron Console: {e}")
+            start_desktop_overlay()
         
         t_el = threading.Thread(target=launch_electron_delayed)
         t_el.daemon = True

@@ -66,15 +66,15 @@ const unifiedTrail = { x: 36, y: 36, w: 320, h: 44, rx: 22, ready: false };
 
 function syncGooeyGeometry(dx = 0, dy = 0, dw = 0, dh = 0, drx = 0) {
   if (!overlayDock || !gooMainRect || !gooTrailRect || !beacon) return null;
-  const dockRect = overlayDock.getBoundingClientRect();
-  const mainRect = beacon.getBoundingClientRect();
-  if (!dockRect.width || !mainRect.width) return null;
+  const layoutW = beacon.offsetWidth || beacon.getBoundingClientRect().width;
+  const layoutH = beacon.offsetHeight || beacon.getBoundingClientRect().height;
+  if (!layoutW || !layoutH) return null;
 
   const pad = 36;
-  const mx = mainRect.left - dockRect.left + pad + dx;
-  const my = mainRect.top - dockRect.top + pad + dy;
-  const mw = Math.max(44, mainRect.width + dw);
-  const mh = Math.max(28, mainRect.height + dh);
+  const mx = (beacon.offsetLeft || 0) + pad + dx;
+  const my = (beacon.offsetTop || 0) + pad + dy;
+  const mw = Math.max(44, layoutW + dw);
+  const mh = Math.max(28, layoutH + dh);
   const baseRx = beacon.classList.contains("is-expanded") || !hitlPanel.hidden ? 18 : 22;
   const mrx = Math.max(12, baseRx + drx);
 
@@ -209,6 +209,15 @@ const api = async (path, options = {}) => {
   return response;
 };
 
+let lastOverlayActive = null;
+
+const setOverlayActive = (enabled) => {
+  const next = Boolean(enabled);
+  if (next === lastOverlayActive) return;
+  lastOverlayActive = next;
+  window.overlayAPI?.setOverlayActive?.(next);
+};
+
 const setInteractive = (enabled) => {
   if (window.overlayAPI) window.overlayAPI.setIgnoreMouseEvents(!enabled, !enabled);
 };
@@ -279,6 +288,7 @@ const renderTrace = (data, phase) => {
 const renderStatus = (data) => {
   const phase = activePhase(data);
   const active = WORKING_STATES.has(phase) || WORKING_STATES.has(data.status);
+  setOverlayActive(active);
 
   const previousPhase = shell.dataset.tone;
   shell.classList.toggle("is-visible", active);
@@ -343,9 +353,14 @@ const renderStatus = (data) => {
   if (needsHitl) {
     hitlQuestion.textContent = intervention.question;
     setInteractive(true);
-    if (!approval && document.activeElement !== hitlInput) hitlInput.focus();
+    const wantsTextFocus = !approval || Boolean(hitlPanel.dataset.steerOpen === "1");
+    window.overlayAPI?.setInteractiveFocus?.(wantsTextFocus);
+    if (wantsTextFocus && document.activeElement !== hitlInput) hitlInput.focus();
   } else if (!active) {
+    window.overlayAPI?.setInteractiveFocus?.(false);
     setInteractive(false);
+  } else {
+    window.overlayAPI?.setInteractiveFocus?.(false);
   }
 };
 
@@ -446,6 +461,7 @@ hitlSteerToggle?.addEventListener("click", () => {
   hitlPanel.dataset.steerOpen = next ? "1" : "";
   hitlInput.hidden = !next;
   hitlSubmit.hidden = !next;
+  window.overlayAPI?.setInteractiveFocus?.(next);
   if (next) {
     hitlInput.focus();
   }
