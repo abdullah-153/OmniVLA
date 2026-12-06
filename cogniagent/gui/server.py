@@ -1665,14 +1665,57 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                         json={"model": selected_model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]},
                         timeout=10,
                     )
+                def _probe_error_detail(resp_obj) -> str:
+                    try:
+                        err_body = resp_obj.json()
+                        if isinstance(err_body, dict):
+                            err_val = err_body.get("error")
+                            if isinstance(err_val, dict):
+                                code = str(err_val.get("code") or "").strip()
+                                msg = str(err_val.get("message") or "").strip()
+                                if code and msg and code not in msg:
+                                    return f"{code}: {msg}"
+                                return msg or code
+                            if isinstance(err_val, str):
+                                return err_val.strip()
+                    except Exception:
+                        pass
+                    return ""
+
+                probe_detail = _probe_error_detail(probe)
+                detail_suffix = f" ({probe_detail[:180]})" if probe_detail else ""
                 if probe.status_code == 402:
-                    self._error(402, f"Connected to {spec['label']}, but '{selected_model}' returned HTTP 402 (credits or paid tier required).")
+                    self._json_response(
+                        {
+                            "success": False,
+                            "error": f"Connected to {spec['label']}, but '{selected_model}' returned HTTP 402 (credits or paid tier required){detail_suffix}.",
+                            "models": discovered_models,
+                        },
+                        status=402,
+                    )
+                    return
+                if probe.status_code == 403:
+                    self._json_response(
+                        {
+                            "success": False,
+                            "error": f"Key connected to {spec['label']}, but '{selected_model}' returned HTTP 403{detail_suffix}. Select an allowed model below or enable it in your provider console.",
+                            "models": discovered_models,
+                        },
+                        status=403,
+                    )
                     return
                 if probe.status_code in (400, 404):
-                    self._error(400, f"Connected to {spec['label']}, but model '{selected_model}' was rejected (HTTP {probe.status_code}). Check the model ID.")
+                    self._json_response(
+                        {
+                            "success": False,
+                            "error": f"Connected to {spec['label']}, but model '{selected_model}' returned HTTP {probe.status_code}{detail_suffix}.",
+                            "models": discovered_models,
+                        },
+                        status=400,
+                    )
                     return
-                if probe.status_code in (401, 403):
-                    self._error(401, f"Authentication failed for '{selected_model}' on {spec['label']} (HTTP {probe.status_code}).")
+                if probe.status_code == 401:
+                    self._error(401, f"Authentication failed for '{selected_model}' on {spec['label']} (HTTP 401){detail_suffix}.")
                     return
             except requests.RequestException:
                 pass

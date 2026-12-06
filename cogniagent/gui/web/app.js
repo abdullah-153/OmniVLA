@@ -234,7 +234,12 @@ tags: [desktop]
       if (isDesktopHost) localToken = "";
       else { pairingToken = ""; sessionStorage.removeItem("omnivla-pairing"); $("pairing-card").hidden = false; }
     }
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    if (!response.ok) {
+      const err = new Error(payload.error || `Request failed (${response.status})`);
+      err.status = response.status;
+      err.payload = payload;
+      throw err;
+    }
     return payload;
   }
 
@@ -1830,6 +1835,9 @@ tags: [desktop]
     } catch (error) {
       statusEl.className = "provider-test-status is-error";
       statusEl.textContent = error.message;
+      if (Array.isArray(error.payload?.models) && error.payload.models.length) {
+        renderModelPresetChips(roleKey, activeType, error.payload.models);
+      }
     } finally {
       btn.disabled = false;
     }
