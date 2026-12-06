@@ -393,6 +393,52 @@ class TestCloudProviders(unittest.TestCase):
         self.assertEqual(parsed_pair["tool_call"]["x"], 878)
         self.assertEqual(parsed_pair["tool_call"]["y"], 795)
 
+    def test_vlm_429_rate_limit_retries_with_backoff(self):
+        from PIL import Image
+
+        class RateLimitErr(Exception):
+            status_code = 429
+
+        with patch("cogniagent.perception.vlm_engine.OpenAI") as mock_openai, patch(
+            "cogniagent.perception.vlm_engine.mss.mss"
+        ) as mock_mss, patch("cogniagent.execution.win32_input.get_focus_context", return_value=(0, "")):
+            mock_mss.return_value.monitors = [
+                {"left": 0, "top": 0, "width": 1280, "height": 720},
+                {"left": 0, "top": 0, "width": 1280, "height": 720},
+            ]
+            config.llm.model_type = "holo_cloud"
+            config.llm.model = "holo3-1-35b-a3b"
+            config.llm.api_key = "hai_test"
+            config.llm.cloud_base_url = ""
+
+            client = mock_openai.return_value
+            ok_msg = SimpleNamespace(
+                content="",
+                tool_calls=[
+                    SimpleNamespace(
+                        id="call_ok",
+                        function=SimpleNamespace(
+                            name="click",
+                            arguments='{"element": "Compose", "x": 120, "y": 240}',
+                        ),
+                    )
+                ],
+            )
+            ok_resp = SimpleNamespace(choices=[SimpleNamespace(message=ok_msg, finish_reason="stop")])
+            client.chat.completions.create.side_effect = [RateLimitErr("429 Too Many Requests"), ok_resp]
+
+            engine = VLMEngine()
+            engine.capture_screen = MagicMock(return_value=(Image.new("RGB", (64, 64), color="white"), (64, 64)))
+            sleeps = []
+            engine._sleep_cancellable = lambda s: (sleeps.append(s), True)[1]
+
+            result = engine.reason("Open Compose", [])
+            self.assertIsNotNone(result)
+            self.assertEqual(result["parsed_action"]["tool_name"], "click")
+            self.assertEqual(client.chat.completions.create.call_count, 2)
+            self.assertGreaterEqual(len(sleeps), 1)
+            self.assertGreaterEqual(engine._min_cloud_interval_s, 6.0)
+
 
 if __name__ == "__main__":
     unittest.main()

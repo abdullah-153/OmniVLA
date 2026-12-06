@@ -688,7 +688,45 @@ class VLMEngine:
             int(self.monitor.get("left", 0)),
             int(self.monitor.get("top", 0)),
         )
+        self._last_cloud_request_at = 0.0
+        self._min_cloud_interval_s = 0.0
+        self.check_stop_callback = None
         logger.info(f"VLM Engine initialized ({m_type}). Using API endpoint: {self.endpoint}, model: {self.model_name}")
+
+    def _sleep_cancellable(self, seconds: float) -> bool:
+        """Sleep up to ``seconds`` in short slices, returning False if stopped early."""
+        remaining = max(0.0, float(seconds))
+        stop_cb = getattr(self, "check_stop_callback", None)
+        while remaining > 0.0:
+            if callable(stop_cb) and stop_cb():
+                return False
+            slice_s = min(0.25, remaining)
+            time.sleep(slice_s)
+            remaining -= slice_s
+        return not (callable(stop_cb) and stop_cb())
+
+    @staticmethod
+    def _is_rate_limit_error(err: Exception) -> bool:
+        """Detect HTTP 429 / RPM quota exhaustion across OpenAI-compatible clients."""
+        status = getattr(err, "status_code", None)
+        if status == 429:
+            return True
+        text = str(err or "").lower()
+        return "429" in text and ("rate_limit" in text or "too many requests" in text or "rpm" in text)
+
+    @staticmethod
+    def _rate_limit_backoff_seconds(err: Exception, retry_index: int) -> float:
+        """Compute bounded backoff duration from Retry-After header or retry step."""
+        response = getattr(err, "response", None)
+        headers = getattr(response, "headers", None) if response is not None else None
+        if headers:
+            raw_after = headers.get("retry-after") or headers.get("Retry-After")
+            if raw_after is not None:
+                try:
+                    return max(1.0, min(float(raw_after), 20.0))
+                except (TypeError, ValueError):
+                    pass
+        return min(15.0, 6.5 * max(1, retry_index))
 
     def capture_screen(self, for_vlm=True):
         from PIL import Image, ImageGrab
@@ -911,58 +949,86 @@ class VLMEngine:
             use_legacy_json_fallback = False
             for attempt in range(1, 3):
                 try:
-                    if self.model_type == "anthropic":
-                        raw_output = self._anthropic_completion(messages)
-                        parsed_res = parse_vlm_output(raw_output)
-                    else:
-                        if use_legacy_json_fallback:
-                            fallback_messages = copy.deepcopy(messages)
-                            if fallback_messages and fallback_messages[0].get("role") == "system":
-                                if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
-                                    fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
-                            resp = self.client.chat.completions.create(
-                                model=self.model_name,
-                                messages=fallback_messages,
-                                temperature=self.config.llm.temperature,
-                                max_tokens=configured_output_tokens(self.config.llm.max_tokens),
-                            )
-                        else:
-                            try:
+                    rate_retries = 0
+                    while True:
+                        min_interval = getattr(self, "_min_cloud_interval_s", 0.0)
+                        last_at = getattr(self, "_last_cloud_request_at", 0.0)
+                        if min_interval > 0.0 and last_at > 0.0:
+                            gap = min_interval - (time.monotonic() - last_at)
+                            if gap > 0.0 and not self._sleep_cancellable(gap):
+                                return None
+                        try:
+                            if self.model_type != "local":
+                                self._last_cloud_request_at = time.monotonic()
+                            if self.model_type == "anthropic":
+                                raw_output = self._anthropic_completion(messages)
+                                parsed_res = parse_vlm_output(raw_output)
+                            elif use_legacy_json_fallback:
+                                fallback_messages = copy.deepcopy(messages)
+                                if fallback_messages and fallback_messages[0].get("role") == "system":
+                                    if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
+                                        fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
                                 resp = self.client.chat.completions.create(
                                     model=self.model_name,
-                                    messages=messages,
+                                    messages=fallback_messages,
                                     temperature=self.config.llm.temperature,
                                     max_tokens=configured_output_tokens(self.config.llm.max_tokens),
-                                    tools=native_tools_for_task(task),
-                                    tool_choice="required",
                                 )
-                            except Exception as tool_err:
-                                err_status = getattr(tool_err, "status_code", None)
-                                err_text = str(tool_err).lower()
-                                if self.model_type in {"huggingface", "holo_cloud", "openai"} and (
-                                    err_status in {400, 422}
-                                    or "tool_choice" in err_text
-                                    or "tools" in err_text
-                                    or "function" in err_text
-                                ):
-                                    logger.warning(
-                                        "Provider %s rejected native tool_choice (%s); falling back to JSON contract.",
-                                        self.model_type,
-                                        tool_err,
-                                    )
-                                    use_legacy_json_fallback = True
-                                    fallback_messages = copy.deepcopy(messages)
-                                    if fallback_messages and fallback_messages[0].get("role") == "system":
-                                        if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
-                                            fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
+                            else:
+                                try:
                                     resp = self.client.chat.completions.create(
                                         model=self.model_name,
-                                        messages=fallback_messages,
+                                        messages=messages,
                                         temperature=self.config.llm.temperature,
                                         max_tokens=configured_output_tokens(self.config.llm.max_tokens),
+                                        tools=native_tools_for_task(task),
+                                        tool_choice="required",
                                     )
-                                else:
-                                    raise
+                                except Exception as tool_err:
+                                    err_status = getattr(tool_err, "status_code", None)
+                                    err_text = str(tool_err).lower()
+                                    if self.model_type in {"huggingface", "holo_cloud", "openai"} and (
+                                        err_status in {400, 422}
+                                        or "tool_choice" in err_text
+                                        or "tools" in err_text
+                                        or "function" in err_text
+                                    ):
+                                        logger.warning(
+                                            "Provider %s rejected native tool_choice (%s); falling back to JSON contract.",
+                                            self.model_type,
+                                            tool_err,
+                                        )
+                                        use_legacy_json_fallback = True
+                                        fallback_messages = copy.deepcopy(messages)
+                                        if fallback_messages and fallback_messages[0].get("role") == "system":
+                                            if LEGACY_JSON_CONTRACT not in str(fallback_messages[0].get("content", "")):
+                                                fallback_messages[0]["content"] = str(fallback_messages[0].get("content", "")) + LEGACY_JSON_CONTRACT
+                                        resp = self.client.chat.completions.create(
+                                            model=self.model_name,
+                                            messages=fallback_messages,
+                                            temperature=self.config.llm.temperature,
+                                            max_tokens=configured_output_tokens(self.config.llm.max_tokens),
+                                        )
+                                    else:
+                                        raise
+                            break
+                        except Exception as req_err:
+                            if self._is_rate_limit_error(req_err) and rate_retries < 3:
+                                rate_retries += 1
+                                self._min_cloud_interval_s = max(getattr(self, "_min_cloud_interval_s", 0.0), 6.2)
+                                wait_s = self._rate_limit_backoff_seconds(req_err, rate_retries)
+                                logger.warning(
+                                    "Cloud VLM hit RPM rate limit (%s); pacing %.1fs before retry %d/3.",
+                                    req_err,
+                                    wait_s,
+                                    rate_retries,
+                                )
+                                if not self._sleep_cancellable(wait_s):
+                                    return None
+                                continue
+                            raise
+
+                    if self.model_type != "anthropic":
                         msg = resp.choices[0].message
                         finish_reason = getattr(resp.choices[0], "finish_reason", None)
                         raw_output = msg.content or ""

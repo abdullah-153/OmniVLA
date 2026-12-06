@@ -2,6 +2,10 @@ const { app, BrowserWindow, screen, ipcMain } = require('electron');
 const path = require('path');
 
 const OVERLAY_URL = 'http://127.0.0.1:8000/overlay/index.html';
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
 let win;
 let overlayActive = false;
 let hideTimer = null;
@@ -25,7 +29,7 @@ function applyTopmostOverlayState() {
   if (!win || win.isDestroyed()) return;
   try {
     win.setContentProtection(true);
-    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setAlwaysOnTop(true, 'screen-saver', 1);
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     win.moveTop();
   } catch (err) {
@@ -41,6 +45,7 @@ function revealOverlay() {
   }
   try {
     win.setBounds(computeOverlayBounds());
+    if (typeof win.setOpacity === 'function') win.setOpacity(1);
   } catch (_) {}
   applyTopmostOverlayState();
   if (!win.isVisible()) {

@@ -112,6 +112,15 @@ def test_changed_observation_prevents_dispatch():
         assert agent._observation_matches(observation) is False
 
 
+def test_non_coordinate_wait_not_withheld_on_animation():
+    agent = make_agent()
+    observation = action("wait", seconds=1.0)
+    observation.update(captured_at=time.monotonic(), focus_context="window-a")
+    agent.vlm.capture_screen.return_value = (Image.new("RGB", (100,100), "white"), (100,100))
+    with patch("cogniagent.execution.win32_input.get_focus_context", return_value="window-b"):
+        assert agent._observation_matches(observation) is True
+
+
 def test_corrupt_legacy_is_preserved(tmp_path):
     legacy = tmp_path / "chats.json"
     legacy.write_text("{damaged", encoding="utf-8")

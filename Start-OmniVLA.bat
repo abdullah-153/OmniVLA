@@ -14,6 +14,7 @@ if %errorlevel%==0 (
     echo OmniVLA is already running on http://127.0.0.1:8000
     if exist "overlay-app\node_modules\electron\dist\electron.exe" (
         start "" "overlay-app\node_modules\electron\dist\electron.exe" "console-app"
+        start "" "overlay-app\node_modules\electron\dist\electron.exe" "overlay-app"
     ) else (
         start "" "http://127.0.0.1:8000"
     )

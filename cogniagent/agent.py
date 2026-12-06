@@ -50,6 +50,7 @@ class CogniAgent:
         self.expected_output = ""
         self.success_criteria = []
         self.completion_evidence = None
+        self.vlm.check_stop_callback = self._should_stop
         self.executor.check_cancelled = self._should_stop
         self.executor.check_paused = lambda: bool(callable(self.check_pause_callback) and self.check_pause_callback())
 
@@ -94,12 +95,20 @@ class CogniAgent:
         self._notify("hitl", question)
         return self.wait_for_hitl_response() if callable(self.wait_for_hitl_response) else "deny"
 
+    _COORDINATE_SENSITIVE_TOOLS = {
+        "click", "double_click", "right_click", "drag", "type",
+        "click_and_type", "compound_action", "key_press", "hotkey",
+    }
+
     def _observation_matches(self, result):
         """Re-check the screen immediately before dispatch, including after approval."""
         if not result.get("captured_at"):
             return True  # Non-runtime callers must supply their own observation contract.
         if self._should_stop():
             return False
+        tool_name = str((result.get("parsed_action") or {}).get("tool_name") or "").strip().lower()
+        if tool_name and tool_name not in self._COORDINATE_SENSITIVE_TOOLS:
+            return True
         from cogniagent.execution import win32_input
         if result.get("focus_context") != win32_input.get_focus_context():
             return False
@@ -108,11 +117,16 @@ class CogniAgent:
             return False
         fresh = fresh.resize(result["screenshot"].size)
         diff = self.verifier.compute_screen_diff(np.array(result["screenshot"]), np.array(fresh))
-        return diff.get("diff_ratio", 1) < 0.01 and time.monotonic() - result["captured_at"] <= 120
+        return diff.get("diff_ratio", 1) < 0.08 and time.monotonic() - result["captured_at"] <= 120
 
     def _dispatch(self, result, dimensions):
         if self._wait_while_paused() or not self._observation_matches(result):
-            return {"success": False, "is_done": False, "detail": "Input withheld: execution stopped or the observed screen changed. Re-observe and re-ground the next action."}
+            return {
+                "success": False,
+                "is_done": False,
+                "withheld": True,
+                "detail": "Input withheld: execution stopped or the observed screen changed. Re-observe and re-ground the next action.",
+            }
         try:
             return self.executor.execute_vlm_action(result, dimensions)
         except PauseRequested:
@@ -638,7 +652,8 @@ class CogniAgent:
                 exec_time = int((time.time() - exec_start) * 1000)
 
             self._record_timing("action", exec_time)
-            if action_signature:
+            action_withheld = bool(result.get("withheld"))
+            if action_signature and not action_withheld:
                 recent_action_signatures.append(action_signature)
                 del recent_action_signatures[:-10]
 
@@ -705,10 +720,13 @@ class CogniAgent:
                     failure_msg = f"Warning: Action failed. {failure_reason}. Please try a different approach."
                 logger.error(f"Action failed verification: {failure_reason}")
                 messages.append(self._tool_observation(vlm_result, action_desp, failure_msg, False))
-                if action_signature:
-                    failed_action_signatures.add(action_signature)
-                has_unresolved_failure = True
-                consecutive_failures += 1
+                if action_withheld:
+                    self._cancellable_sleep(0.45)
+                else:
+                    if action_signature:
+                        failed_action_signatures.add(action_signature)
+                    has_unresolved_failure = True
+                    consecutive_failures += 1
                 if consecutive_failures >= 3:
                     messages.append({
                         "role": "user",

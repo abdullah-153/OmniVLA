@@ -517,6 +517,9 @@ def _spawn_electron_app(app_dir, out_label, err_label):
     popen_kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
     if os.name == "nt":
         popen_kwargs["creationflags"] = 0x08000000
+        si = subprocess.STARTUPINFO()
+        si.lpDesktop = "WinSta0\\Default"
+        popen_kwargs["startupinfo"] = si
     proc = subprocess.Popen(cmd, **popen_kwargs)
     _pump_process_logs(proc, out_label, err_label)
     return proc
