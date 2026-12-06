@@ -690,27 +690,117 @@ def strip_tool_syntaxes(text: str) -> str:
 
 
 def _cloud_planner_config() -> tuple[str, dict[str, str], str] | None:
-    """Return (chat_completions_url, headers, model_name) when cloud planning is enabled."""
-    if not bool(getattr(config.llm, "use_cloud_planner", False)):
-        return None
+    """Return (endpoint_url, headers, model_name) when planner uses a cloud provider."""
     from cogniagent.gui.control_plane import PROVIDER_SPECS, resolve_provider_api_key
 
-    model_type = str(getattr(config.llm, "model_type", "local") or "local").strip().lower()
+    exec_type = str(getattr(config.llm, "model_type", "local") or "local").strip().lower()
+    planner_type = str(getattr(config.llm, "planner_model_type", "local") or "local").strip().lower()
+
+    if planner_type != "local":
+        model_type = planner_type
+        raw_key = str(getattr(config.llm, "planner_api_key", "") or "")
+        if not raw_key and model_type == exec_type:
+            raw_key = str(getattr(config.llm, "api_key", "") or "")
+        raw_base_url = str(getattr(config.llm, "planner_cloud_base_url", "") or "")
+        raw_model = str(getattr(config.llm, "planner_model", "") or "")
+        if raw_model.lower().endswith(".gguf"):
+            raw_model = ""
+    elif bool(getattr(config.llm, "use_cloud_planner", False)):
+        model_type = exec_type
+        raw_key = str(getattr(config.llm, "api_key", "") or "")
+        raw_base_url = str(getattr(config.llm, "cloud_base_url", "") or "")
+        raw_model = str(getattr(config.llm, "model", "") or "")
+    else:
+        return None
+
     spec = PROVIDER_SPECS.get(model_type)
     if not spec or not spec.get("supports_cloud_planner"):
         return None
-    api_key, _ = resolve_provider_api_key(model_type, getattr(config.llm, "api_key", ""))
+    api_key, _ = resolve_provider_api_key(model_type, raw_key)
     if not api_key:
         return None
-    base_url = str(getattr(config.llm, "cloud_base_url", "") or spec["default_base_url"]).strip().rstrip("/")
+    model_name = (raw_model or spec.get("default_planner_model") or spec["default_model"]).strip()
+    base_url = (raw_base_url or spec["default_base_url"]).strip().rstrip("/")
+    if model_type == "anthropic":
+        if not base_url.endswith("/messages"):
+            base_url = f"{base_url}/messages" if base_url.endswith("/v1") else f"{base_url}/v1/messages"
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+        return base_url, headers, model_name
+
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
-    model_name = str(getattr(config.llm, "model", "") or spec["default_model"]).strip()
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     return f"{base_url}/chat/completions", headers, model_name
+
+
+def _post_cloud_planner(url: str, headers: dict[str, str], cloud_model: str, payload: dict, timeout: int):
+    """Dispatch a planner completion request to OpenAI-compatible or Anthropic endpoints."""
+    if "x-api-key" in headers:
+        system_parts = []
+        chat_msgs = []
+        for item in payload.get("messages", []):
+            role = item.get("role", "user")
+            text = str(item.get("content", ""))
+            if role == "system":
+                system_parts.append(text)
+            else:
+                chat_msgs.append({"role": "assistant" if role == "assistant" else "user", "content": text})
+        anth_payload = {
+            "model": cloud_model,
+            "max_tokens": int(payload.get("max_tokens", 640)),
+            "temperature": float(payload.get("temperature", 0.2)),
+            "messages": chat_msgs or [{"role": "user", "content": ""}],
+        }
+        if system_parts:
+            anth_payload["system"] = "\n\n".join(system_parts)
+        return requests.post(url, json=anth_payload, headers=headers, timeout=timeout)
+    return requests.post(url, json={**payload, "model": cloud_model}, headers=headers, timeout=timeout)
+
+
+def _extract_planner_content(response) -> str:
+    data = response.json()
+    if isinstance(data, dict) and isinstance(data.get("content"), list):
+        return "\n".join(
+            block.get("text", "") for block in data["content"]
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+    return str(data["choices"][0]["message"].get("content", "") or "")
+
+
+def _format_planner_http_error(response, is_cloud: bool = False) -> str:
+    status = int(getattr(response, "status_code", 0) or 0)
+    detail = ""
+    try:
+        body = response.json()
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                detail = str(err.get("message") or "").strip()
+            elif isinstance(err, str):
+                detail = err.strip()
+            if not detail:
+                detail = str(body.get("message") or body.get("detail") or "").strip()
+    except Exception:
+        detail = ""
+    detail = re.sub(r"\s+", " ", detail)[:220]
+    if is_cloud:
+        if status == 402:
+            return f"Cloud planner returned HTTP 402 (credits or paid tier required{': ' + detail if detail else ''}). Try another model preset or switch Planner Model in Settings."
+        if status in (401, 403):
+            return f"Cloud planner authentication failed (HTTP {status}). Check or re-enter your API key in Settings."
+        if status == 404:
+            return f"Cloud planner model was not found (HTTP 404{': ' + detail if detail else ''}). Choose a preset model or check the model ID."
+        if status == 429:
+            return "Cloud planner is rate-limited (HTTP 429). Wait a moment or try another model."
+    suffix = f" ({detail})" if detail else ""
+    return f"Planning request failed with status {status}{suffix}."
 
 
 def learn_personal_context(message, cancel_event=None):
@@ -731,14 +821,13 @@ def learn_personal_context(message, cancel_event=None):
         }
         if cloud_cfg:
             url, headers, cloud_model = cloud_cfg
-            payload["model"] = cloud_model
-            response = requests.post(url, json=payload, headers=headers, timeout=20)
+            response = _post_cloud_planner(url, headers, cloud_model, payload, timeout=20)
         else:
             planner_root, _, _ = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
             response = requests.post(f"{planner_root}/v1/chat/completions", json=payload, timeout=15)
         response.raise_for_status()
         check_planner_cancelled(cancel_event)
-        raw = response.json()["choices"][0]["message"].get("content", "").strip()
+        raw = _extract_planner_content(response).strip()
         raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         check_planner_cancelled(cancel_event)
         profile.apply_model_updates(json.loads(raw).get("updates", []), message)
@@ -762,11 +851,15 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
         try:
             if cloud_cfg:
                 url, headers, cloud_model = cloud_cfg
-                cloud_payload = {**payload, "model": cloud_model}
-                response = requests.post(url, json=cloud_payload, headers=headers, timeout=timeout)
+                response = _post_cloud_planner(url, headers, cloud_model, payload, timeout=timeout)
             else:
                 planner_root, _, _ = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
                 response = requests.post(f"{planner_root}/v1/chat/completions", json=payload, timeout=timeout)
+        except requests.RequestException as req_err:
+            check_planner_cancelled(cancel_event)
+            if cloud_cfg:
+                raise RuntimeError(f"Cloud planner connection failed: {req_err}") from req_err
+            raise
         except Exception:
             check_planner_cancelled(cancel_event)
             raise
@@ -961,8 +1054,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
             activity_callback("Thinking...")
         r = model_request(payload, timeout=180)
         if r.status_code == 200:
-            message_payload = r.json()["choices"][0]["message"]
-            raw_reply = message_payload.get("content", "")
+            raw_reply = _extract_planner_content(r)
 
             base_message_count = len(messages)
             dispatched = set()
@@ -1034,7 +1126,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
                     try:
                         r2 = model_request(payload, timeout=180)
                         if r2.status_code == 200:
-                            synth_reply = r2.json()["choices"][0]["message"].get("content", "")
+                            synth_reply = _extract_planner_content(r2)
                             if synth_reply and synth_reply.strip():
                                 raw_reply = synth_reply
                         else:
@@ -1049,7 +1141,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
                                 count_tokens=token_counter)
                             r_retry = model_request({"messages": retry_messages, "temperature": temp, "max_tokens": output_tokens}, timeout=120)
                             if r_retry.status_code == 200:
-                                retry_reply = r_retry.json()["choices"][0]["message"].get("content", "")
+                                retry_reply = _extract_planner_content(r_retry)
                                 if retry_reply and retry_reply.strip():
                                     raw_reply = retry_reply
                     except PlannerCancelled:
@@ -1080,7 +1172,7 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
 
 
         else:
-            raise RuntimeError(f"Planning request failed with status {r.status_code}.")
+            raise RuntimeError(_format_planner_http_error(r, bool(cloud_cfg)))
     except PlannerCancelled:
         raise
     except Exception as e:

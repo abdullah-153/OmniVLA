@@ -44,6 +44,7 @@ tags: [desktop]
     screenTimer: null,
     requestInFlight: false,
     settingsSignature: "",
+    settingsDirty: false,
     renderSignatures: {},
     userClosedExecutionChatId: null,
     autocomplete: { open: false, query: "", selectedIndex: 0, matches: [], triggerPos: 0 },
@@ -813,7 +814,9 @@ tags: [desktop]
       label: "Local (GGUF)",
       default_base_url: "http://127.0.0.1:8089/v1",
       default_model: "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf",
+      default_planner_model: "models/Spark-X2.5-4B-Q4_K_M.gguf",
       preset_models: [],
+      planner_preset_models: [],
       supports_cloud_planner: false,
       env_key_available: false,
     },
@@ -821,7 +824,9 @@ tags: [desktop]
       label: "Holo Native Cloud (H Company)",
       default_base_url: "https://api.hcompany.ai/v1",
       default_model: "holo4-35b-a3b",
+      default_planner_model: "holo4-35b-a3b",
       preset_models: ["holo4-35b-a3b", "holo4-27b", "holo3-1-35b-a3b"],
+      planner_preset_models: ["holo4-35b-a3b", "holo4-27b", "holo3-1-35b-a3b"],
       supports_cloud_planner: true,
       env_key_available: false,
     },
@@ -829,7 +834,9 @@ tags: [desktop]
       label: "Hugging Face Cloud",
       default_base_url: "https://router.huggingface.co/v1",
       default_model: "Qwen/Qwen2.5-VL-72B-Instruct",
+      default_planner_model: "Qwen/Qwen2.5-72B-Instruct",
       preset_models: ["Qwen/Qwen2.5-VL-72B-Instruct", "Qwen/Qwen2.5-VL-7B-Instruct", "Hcompany/Holo1.5-7B", "meta-llama/Llama-3.2-11B-Vision-Instruct"],
+      planner_preset_models: ["Qwen/Qwen2.5-72B-Instruct", "Qwen/Qwen2.5-VL-72B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "deepseek-ai/DeepSeek-V3"],
       supports_cloud_planner: true,
       env_key_available: false,
     },
@@ -837,7 +844,9 @@ tags: [desktop]
       label: "OpenAI Cloud",
       default_base_url: "https://api.openai.com/v1",
       default_model: "gpt-4o",
+      default_planner_model: "gpt-4o",
       preset_models: ["gpt-4o", "gpt-4o-mini"],
+      planner_preset_models: ["gpt-4o", "gpt-4o-mini"],
       supports_cloud_planner: true,
       env_key_available: false,
     },
@@ -845,9 +854,52 @@ tags: [desktop]
       label: "Anthropic Cloud",
       default_base_url: "https://api.anthropic.com/v1/messages",
       default_model: "claude-sonnet-4-20250514",
+      default_planner_model: "claude-sonnet-4-20250514",
       preset_models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
-      supports_cloud_planner: false,
+      planner_preset_models: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
+      supports_cloud_planner: true,
       env_key_available: false,
+    },
+  };
+
+  const PROVIDER_ROLES = {
+    executor: {
+      target: "executor",
+      selectId: "model-type",
+      pathId: "model-path",
+      pathLabelId: "model-path-label",
+      presetsId: "model-preset-chips",
+      cloudFieldsId: "cloud-provider-fields",
+      keyId: "provider-api-key",
+      keyStatusId: "api-key-status",
+      urlId: "cloud-base-url",
+      testBtnId: "test-provider-btn",
+      testStatusId: "provider-test-status",
+      typeField: "model_type",
+      pathField: "model_path",
+      urlField: "cloud_base_url",
+      keySourceField: "api_key_source",
+      defaultModelKey: "default_model",
+      presetsKey: "preset_models",
+    },
+    planner: {
+      target: "planner",
+      selectId: "planner-model-type",
+      pathId: "planner-model-path",
+      pathLabelId: "planner-model-path-label",
+      presetsId: "planner-preset-chips",
+      cloudFieldsId: "planner-cloud-fields",
+      keyId: "planner-api-key",
+      keyStatusId: "planner-api-key-status",
+      urlId: "planner-cloud-base-url",
+      testBtnId: "test-planner-btn",
+      testStatusId: "planner-test-status",
+      typeField: "planner_model_type",
+      pathField: "planner_model_path",
+      urlField: "planner_cloud_base_url",
+      keySourceField: "planner_api_key_source",
+      defaultModelKey: "default_planner_model",
+      presetsKey: "planner_preset_models",
     },
   };
 
@@ -855,17 +907,19 @@ tags: [desktop]
     return state.status?.settings?.providers || FALLBACK_PROVIDERS;
   }
 
-  function renderModelPresetChips(providerId, liveModels = null) {
-    const container = $("model-preset-chips");
+  function renderModelPresetChips(roleKey, providerId, liveModels = null) {
+    const role = PROVIDER_ROLES[roleKey] || PROVIDER_ROLES.executor;
+    const container = $(role.presetsId);
     if (!container) return;
     const spec = activeProviderMap()[providerId] || FALLBACK_PROVIDERS[providerId];
-    const presets = Array.isArray(liveModels) && liveModels.length ? liveModels : (spec?.preset_models || []);
+    const defaultPresets = spec?.[role.presetsKey] || spec?.preset_models || [];
+    const presets = Array.isArray(liveModels) && liveModels.length ? liveModels : defaultPresets;
     if (providerId === "local" || !presets.length) {
       container.hidden = true;
       container.replaceChildren();
       return;
     }
-    const currentVal = ($("model-path")?.value || "").trim();
+    const currentVal = ($(role.pathId)?.value || "").trim();
     container.hidden = false;
     container.replaceChildren(...presets.slice(0, 12).map((modelId) => {
       const btn = document.createElement("button");
@@ -873,76 +927,99 @@ tags: [desktop]
       btn.className = "model-preset-chip" + (currentVal === modelId ? " is-selected" : "");
       btn.textContent = modelId;
       btn.addEventListener("click", () => {
-        if ($("model-path")) $("model-path").value = modelId;
-        renderModelPresetChips(providerId, presets);
+        if ($(role.pathId)) $(role.pathId).value = modelId;
+        markSettingsDirty();
+        renderModelPresetChips(roleKey, providerId, presets);
       });
       return btn;
     }));
   }
 
-  function syncProviderFields(providerId, { autoFillModel = false } = {}) {
+  function syncRoleProviderFields(roleKey, providerId, { autoFillModel = false } = {}) {
+    const role = PROVIDER_ROLES[roleKey] || PROVIDER_ROLES.executor;
     const providers = activeProviderMap();
     const spec = providers[providerId] || FALLBACK_PROVIDERS[providerId] || FALLBACK_PROVIDERS.local;
     const isCloud = providerId !== "local";
-    if ($("cloud-provider-fields")) $("cloud-provider-fields").hidden = !isCloud;
-    if ($("cloud-planner-wrap")) $("cloud-planner-wrap").hidden = !spec.supports_cloud_planner;
-    if ($("model-path-label")) {
-      $("model-path-label").textContent = isCloud ? "Cloud model identifier" : "Local GGUF model path";
+    if ($(role.cloudFieldsId)) $(role.cloudFieldsId).hidden = !isCloud;
+    if ($(role.pathLabelId)) {
+      $(role.pathLabelId).textContent = isCloud ? "Cloud model identifier" : "Local GGUF model path";
     }
-    if ($("cloud-base-url")) {
-      $("cloud-base-url").placeholder = spec.default_base_url || "Default provider endpoint";
+    if ($(role.urlId)) {
+      $(role.urlId).placeholder = spec.default_base_url || "Default provider endpoint";
     }
-    if ($("model-path")) {
-      $("model-path").placeholder = spec.default_model || "Enter model identifier";
+    const defaultModel = spec[role.defaultModelKey] || spec.default_model || "";
+    if ($(role.pathId)) {
+      $(role.pathId).placeholder = defaultModel || "Enter model identifier";
       if (autoFillModel) {
-        const currentModel = $("model-path").value.trim();
+        const currentModel = $(role.pathId).value.trim();
         const isGguf = currentModel.toLowerCase().endsWith(".gguf");
-        const isKnownDefault = Object.values(providers).some((item) => item.default_model === currentModel || (item.preset_models || []).includes(currentModel));
-        if ((isCloud && (!currentModel || isGguf || isKnownDefault)) || (!isCloud && (!currentModel || !isGguf))) {
-          $("model-path").value = spec.default_model || "";
+        const isKnownPreset = Object.values(providers).some((item) => (
+          item.default_model === currentModel ||
+          item.default_planner_model === currentModel ||
+          (item.preset_models || []).includes(currentModel) ||
+          (item.planner_preset_models || []).includes(currentModel)
+        ));
+        if ((isCloud && (!currentModel || isGguf || isKnownPreset)) || (!isCloud && (!currentModel || !isGguf))) {
+          $(role.pathId).value = defaultModel;
         }
       }
     }
-    if ($("api-key-status")) {
+    const statusHint = $(role.keyStatusId);
+    if (statusHint) {
       const savedSettings = state.status?.settings || {};
+      const keySource = savedSettings[role.keySourceField];
+      const execProvider = $("model-type")?.value || savedSettings.model_type || "local";
+      const hasExecKeyInput = Boolean(($("provider-api-key")?.value || "").trim());
       if (!isCloud) {
-        $("api-key-status").textContent = "";
-      } else if (savedSettings.model_type === providerId && savedSettings.api_key_source === "runtime") {
-        $("api-key-status").textContent = "Session API key configured in memory (leave blank to keep current key).";
-      } else if (spec.env_key_available || (savedSettings.model_type === providerId && savedSettings.api_key_source === "environment")) {
-        $("api-key-status").textContent = "Using environment variable token (paste a key to override for this session).";
+        statusHint.textContent = "";
+      } else if (savedSettings[role.typeField] === providerId && keySource === "runtime") {
+        statusHint.textContent = "Session API key configured in memory (leave blank to keep current key).";
+      } else if (roleKey === "planner" && execProvider === providerId && (hasExecKeyInput || savedSettings.api_key_configured)) {
+        statusHint.textContent = "Sharing session key from Executor (or paste a separate key).";
+      } else if (savedSettings[role.typeField] === providerId && keySource === "shared") {
+        statusHint.textContent = "Sharing session key from Executor (or paste a separate key).";
+      } else if (spec.env_key_available || (savedSettings[role.typeField] === providerId && keySource === "environment")) {
+        statusHint.textContent = "Using environment variable token (paste a key to override for this session).";
       } else {
-        $("api-key-status").textContent = "Required for cloud runs. Kept in memory only and never written to disk.";
+        statusHint.textContent = "Required for cloud runs. Kept in memory only and never written to disk.";
       }
     }
-    renderModelPresetChips(providerId);
+    renderModelPresetChips(roleKey, providerId);
   }
 
-  function renderSettings(data) {
+  function markSettingsDirty(dirty = true) {
+    state.settingsDirty = Boolean(dirty);
+    if ($("settings-dirty-pill")) $("settings-dirty-pill").hidden = !state.settingsDirty;
+    if (state.settingsDirty && $("provider-save-feedback")) $("provider-save-feedback").textContent = "";
+  }
+
+  function renderSettings(data, { force = false } = {}) {
     const signature = JSON.stringify([data.settings, data.safety, data.user_profile]);
-    if (state.settingsSignature === signature || $("settings-form").contains(document.activeElement)) return;
+    if (!force && (state.settingsDirty || state.settingsSignature === signature || $("settings-form").contains(document.activeElement))) return;
     state.settingsSignature = signature;
 
     const providers = data.settings?.providers || FALLBACK_PROVIDERS;
-    const modelTypeSelect = $("model-type");
-    if (modelTypeSelect) {
-      const desiredType = data.settings?.model_type || "local";
-      const providerKeys = Object.keys(providers);
-      if (modelTypeSelect.options.length !== providerKeys.length) {
-        modelTypeSelect.replaceChildren(...providerKeys.map((id) => {
-          const opt = document.createElement("option");
-          opt.value = id;
-          opt.textContent = providers[id]?.label || id;
-          return opt;
-        }));
+    const providerKeys = Object.keys(providers);
+    for (const roleKey of ["executor", "planner"]) {
+      const role = PROVIDER_ROLES[roleKey];
+      const selectEl = $(role.selectId);
+      const savedType = data.settings?.[role.typeField] || (roleKey === "planner" && data.settings?.use_cloud_planner ? data.settings?.model_type : "local") || "local";
+      if (selectEl) {
+        if (selectEl.options.length !== providerKeys.length) {
+          selectEl.replaceChildren(...providerKeys.map((id) => {
+            const opt = document.createElement("option");
+            opt.value = id;
+            opt.textContent = providers[id]?.label || id;
+            return opt;
+          }));
+        }
+        selectEl.value = providers[savedType] ? savedType : "local";
       }
-      modelTypeSelect.value = providers[desiredType] ? desiredType : "local";
+      if ($(role.pathId)) $(role.pathId).value = data.settings?.[role.pathField] || "";
+      if ($(role.urlId)) $(role.urlId).value = data.settings?.[role.urlField] || "";
+      if ($(role.keyId)) $(role.keyId).value = "";
+      syncRoleProviderFields(roleKey, selectEl?.value || "local");
     }
-    if ($("model-path")) $("model-path").value = data.settings?.model_path || "";
-    if ($("cloud-base-url")) $("cloud-base-url").value = data.settings?.cloud_base_url || "";
-    if ($("use-cloud-planner")) $("use-cloud-planner").checked = Boolean(data.settings?.use_cloud_planner);
-    if ($("provider-api-key")) $("provider-api-key").value = "";
-    syncProviderFields(data.settings?.model_type || "local");
 
     $("memory-enabled").checked = Boolean(data.settings?.memory_enabled);
     $("enable-recording").checked = Boolean(data.settings?.enable_recording);
@@ -1719,29 +1796,36 @@ tags: [desktop]
     startSkillEditor(existing || skill);
   }
 
-  async function testProviderConnection() {
-    const statusEl = $("provider-test-status");
-    const btn = $("test-provider-btn");
+  async function testProviderConnection(roleKey = "executor") {
+    const role = PROVIDER_ROLES[roleKey] || PROVIDER_ROLES.executor;
+    const statusEl = $(role.testStatusId);
+    const btn = $(role.testBtnId);
     if (!statusEl || !btn) return;
-    const modelType = $("model-type")?.value || "local";
-    const modelPath = ($("model-path")?.value || "").trim();
-    const cloudBaseUrl = ($("cloud-base-url")?.value || "").trim();
-    const apiKey = ($("provider-api-key")?.value || "").trim();
+    const execType = $("model-type")?.value || "local";
+    const plannerType = $("planner-model-type")?.value || "local";
+    const activeType = roleKey === "planner" ? plannerType : execType;
     statusEl.className = "provider-test-status";
     statusEl.textContent = "Testing connection…";
     btn.disabled = true;
     try {
       const body = {
-        model_type: modelType,
-        model_path: modelPath,
-        cloud_base_url: cloudBaseUrl,
+        target: role.target,
+        model_type: execType,
+        model_path: ($("model-path")?.value || "").trim(),
+        cloud_base_url: ($("cloud-base-url")?.value || "").trim(),
+        planner_model_type: plannerType,
+        planner_model_path: ($("planner-model-path")?.value || "").trim(),
+        planner_cloud_base_url: ($("planner-cloud-base-url")?.value || "").trim(),
       };
-      if (apiKey) body.api_key = apiKey;
+      const execKey = ($("provider-api-key")?.value || "").trim();
+      const plannerKey = ($("planner-api-key")?.value || "").trim();
+      if (execKey) body.api_key = execKey;
+      if (plannerKey) body.planner_api_key = plannerKey;
       const result = await api("/api/settings/test-provider", { method: "POST", body });
       statusEl.className = "provider-test-status is-ok";
       statusEl.textContent = result.message || "Connected.";
       if (Array.isArray(result.models) && result.models.length) {
-        renderModelPresetChips(modelType, result.models);
+        renderModelPresetChips(roleKey, activeType, result.models);
       }
     } catch (error) {
       statusEl.className = "provider-test-status is-error";
@@ -1754,20 +1838,29 @@ tags: [desktop]
   async function saveSettings(event) {
     event.preventDefault();
     $("settings-save-state").textContent = "Saving…";
+    if ($("provider-save-feedback")) $("provider-save-feedback").textContent = "Saving…";
     try {
       const modelType = $("model-type")?.value || "local";
+      const plannerModelType = $("planner-model-type")?.value || "local";
       const settingsPayload = {
         model_type: modelType,
         model_path: ($("model-path")?.value || "").trim(),
         cloud_base_url: ($("cloud-base-url")?.value || "").trim(),
-        use_cloud_planner: Boolean($("use-cloud-planner")?.checked),
+        planner_model_type: plannerModelType,
+        planner_model_path: ($("planner-model-path")?.value || "").trim(),
+        planner_cloud_base_url: ($("planner-cloud-base-url")?.value || "").trim(),
+        use_cloud_planner: plannerModelType !== "local",
         memory_enabled: $("memory-enabled").checked,
         enable_recording: $("enable-recording").checked,
       };
       const apiKeyInput = ($("provider-api-key")?.value || "").trim();
       if (apiKeyInput) settingsPayload.api_key = apiKeyInput;
-      await api("/api/settings", { method: "POST", body: settingsPayload });
+      const plannerKeyInput = ($("planner-api-key")?.value || "").trim();
+      if (plannerKeyInput) settingsPayload.planner_api_key = plannerKeyInput;
+      const savedRes = await api("/api/settings", { method: "POST", body: settingsPayload });
+      if (state.status && savedRes?.settings) state.status.settings = savedRes.settings;
       if ($("provider-api-key")) $("provider-api-key").value = "";
+      if ($("planner-api-key")) $("planner-api-key").value = "";
       await api("/api/safety", { method: "POST", body: {
         mode: $("safety-mode").value,
         require_plan_approval: $("require-plan-approval").checked,
@@ -1789,10 +1882,18 @@ tags: [desktop]
         } });
       }
       await api("/api/profile", { method: "POST", body: { learning_enabled: $("personal-learning").checked } });
+      markSettingsDirty(false);
       $("settings-save-state").textContent = "Saved";
+      if ($("provider-save-feedback")) $("provider-save-feedback").textContent = "Providers saved";
       state.settingsSignature = "";
       await fetchStatus();
-    } catch (error) { $("settings-save-state").textContent = error.message; toast(error.message, true); }
+      if (state.status) renderSettings(state.status, { force: true });
+      toast("Settings and providers saved.");
+    } catch (error) {
+      $("settings-save-state").textContent = error.message;
+      if ($("provider-save-feedback")) $("provider-save-feedback").textContent = error.message;
+      toast(error.message, true);
+    }
   }
 
 
@@ -2037,15 +2138,29 @@ parameters:
     $("use-intel-in-chat")?.addEventListener("click", useIntelligentSkillInChat);
     $("intel-open-lib")?.addEventListener("click", () => openSkillTab("library"));
 
+    $("settings-form")?.addEventListener("input", (event) => {
+      if (event.target?.id === "new-fact-input") return;
+      markSettingsDirty();
+    });
+    $("settings-form")?.addEventListener("change", () => markSettingsDirty());
     $("settings-form")?.addEventListener("submit", saveSettings);
-    $("model-type")?.addEventListener("change", (event) => {
-      if ($("provider-test-status")) $("provider-test-status").textContent = "";
-      syncProviderFields(event.target.value, { autoFillModel: true });
+    for (const roleKey of ["executor", "planner"]) {
+      const role = PROVIDER_ROLES[roleKey];
+      $(role.selectId)?.addEventListener("change", (event) => {
+        if ($(role.testStatusId)) $(role.testStatusId).textContent = "";
+        syncRoleProviderFields(roleKey, event.target.value, { autoFillModel: true });
+        if (roleKey === "executor") {
+          syncRoleProviderFields("planner", $("planner-model-type")?.value || "local");
+        }
+      });
+      $(role.pathId)?.addEventListener("input", () => {
+        renderModelPresetChips(roleKey, $(role.selectId)?.value || "local");
+      });
+      $(role.testBtnId)?.addEventListener("click", () => testProviderConnection(roleKey));
+    }
+    $("provider-api-key")?.addEventListener("input", () => {
+      syncRoleProviderFields("planner", $("planner-model-type")?.value || "local");
     });
-    $("model-path")?.addEventListener("input", () => {
-      renderModelPresetChips($("model-type")?.value || "local");
-    });
-    $("test-provider-btn")?.addEventListener("click", testProviderConnection);
     $("clear-memory")?.addEventListener("click", async () => {
       if (!window.confirm("Clear locally stored conversation recall? Chat history will remain.")) return;
       try { const result = await api("/api/memory/clear", { method: "POST", body: {} }); toast(`Cleared ${result.stores_cleared} local stores.`); }

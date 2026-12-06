@@ -49,6 +49,7 @@ from cogniagent.gui.control_plane import (
     validate_safety_policy,
     validate_skill_markdown,
     validate_skill_name,
+    validate_provider_settings,
     validate_settings,
     validate_task,
     validate_observation_goal,
@@ -69,7 +70,9 @@ DEFAULT_SETTINGS = {
     "enable_recording": False,
     "memory_enabled": False,
     "model_type": "local",
+    "planner_model_type": "local",
     "cloud_base_url": "",
+    "planner_cloud_base_url": "",
     "use_cloud_planner": False,
 }
 
@@ -402,8 +405,8 @@ def _normalize_database(database: Any) -> dict[str, Any]:
     if not isinstance(settings, dict):
         settings = {}
     # Legacy files may contain an API key. It is intentionally discarded during
-
     settings.pop("api_key", None)
+    settings.pop("planner_api_key", None)
     try:
         normalized_settings, _ = validate_settings(
             {key: settings.get(key, default) for key, default in DEFAULT_SETTINGS.items()},
@@ -572,12 +575,27 @@ def _public_provider_specs() -> dict[str, Any]:
             "label": spec["label"],
             "default_base_url": spec["default_base_url"],
             "default_model": spec["default_model"],
+            "default_planner_model": spec.get("default_planner_model", spec["default_model"]),
             "preset_models": list(spec["preset_models"]),
+            "planner_preset_models": list(spec.get("planner_preset_models", spec["preset_models"])),
             "supports_cloud_planner": bool(spec["supports_cloud_planner"]),
             "env_key_available": bool(resolve_provider_api_key(provider_id, "")[0]),
         }
         for provider_id, spec in PROVIDER_SPECS.items()
     }
+
+
+def _resolve_planner_key(settings: dict[str, Any], override_planner_key: str = "", override_exec_key: str = "") -> tuple[str, str]:
+    exec_type = str(settings.get("model_type", "local") or "local").strip().lower()
+    planner_type = str(settings.get("planner_model_type", "local") or "local").strip().lower()
+    runtime_planner = str(override_planner_key or settings.get("planner_api_key", "") or "").strip()
+    if runtime_planner:
+        return resolve_provider_api_key(planner_type, runtime_planner)
+    if planner_type == exec_type:
+        runtime_exec = str(override_exec_key or settings.get("api_key", "") or "").strip()
+        if runtime_exec:
+            return runtime_exec, "shared"
+    return resolve_provider_api_key(planner_type, "")
 
 
 def _sync_llm_runtime_config() -> None:
@@ -586,13 +604,18 @@ def _sync_llm_runtime_config() -> None:
     with gui_app.status_lock:
         active = dict(gui_app.agent_status.get("settings", {}))
     model_type = str(active.get("model_type", "local") or "local").strip().lower()
+    planner_model_type = str(active.get("planner_model_type", "local") or "local").strip().lower()
     resolved_key, _ = resolve_provider_api_key(model_type, active.get("api_key", ""))
+    resolved_planner_key, _ = _resolve_planner_key(active)
     config.llm.model_type = model_type
+    config.llm.planner_model_type = planner_model_type
     config.llm.model = str(active.get("model_path", config.llm.model))
     config.llm.planner_model = str(active.get("planner_model_path", config.llm.planner_model))
     config.llm.cloud_base_url = str(active.get("cloud_base_url", ""))
+    config.llm.planner_cloud_base_url = str(active.get("planner_cloud_base_url", ""))
     config.llm.use_cloud_planner = bool(active.get("use_cloud_planner", False))
     config.llm.api_key = resolved_key
+    config.llm.planner_api_key = resolved_planner_key
 
 
 def _public_settings() -> dict[str, Any]:
@@ -601,11 +624,15 @@ def _public_settings() -> dict[str, Any]:
         runtime_key = settings.get("api_key", "")
     model_type = str(settings.get("model_type", "local") or "local").strip().lower()
     resolved_key, key_source = resolve_provider_api_key(model_type, runtime_key)
+    resolved_planner_key, planner_key_source = _resolve_planner_key(settings)
     settings.pop("api_key", None)
+    settings.pop("planner_api_key", None)
     return {
         **settings,
         "api_key_configured": bool(resolved_key),
         "api_key_source": key_source,
+        "planner_api_key_configured": bool(resolved_planner_key),
+        "planner_api_key_source": planner_key_source,
         "providers": _public_provider_specs(),
     }
 
@@ -1085,13 +1112,24 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 self._persist_stopped_planning(chat_id, tool_receipts)
                 return
             logger.exception("Planner request failed: %s", error)
+            err_text = str(error or "").strip()
+            safe_hint = ""
+            if err_text.startswith((
+                "Cloud planner",
+                "Planning request failed",
+                "The planning model is unavailable",
+                "The planner returned",
+            )):
+                safe_hint = " " + err_text[:320]
+            else:
+                safe_hint = " Please try again."
             with db_lock:
                 database = load_chats_db()
                 chat = _find_chat(database, chat_id)
                 if chat:
                     chat["status"] = "failed"
                     chat["chat_history"].append(
-                        {"role": "assistant", "content": "I couldn't prepare the plan. Please try again.",
+                        {"role": "assistant", "content": f"I couldn't prepare the plan.{safe_hint}",
                          "tool_receipts": tool_receipts}
                     )
                     chat["execution"] = _normalize_execution_snapshot(
@@ -1104,6 +1142,8 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                     chat["updated_at"] = int(time.time())
                     _record_audit(database, "plan.failed", "Plan preparation failed.")
                     save_chats_db(database)
+                    if database["active_chat_id"] == chat_id:
+                        self._sync_active_chat(chat)
         finally:
             global planner_active_chat_id
             planner_active_chat_id = None
@@ -1508,7 +1548,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
     def _save_settings(self, payload: dict[str, Any]) -> None:
         with gui_app.status_lock:
             current = dict(gui_app.agent_status.get("settings", {}))
-        settings, runtime_api_key = validate_settings(payload, current)
+        settings, runtime_api_key, runtime_planner_api_key = validate_provider_settings(payload, current)
 
         with db_lock:
             database = load_chats_db()
@@ -1519,6 +1559,8 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             gui_app.agent_status["settings"].update(settings)
             if runtime_api_key is not None:
                 gui_app.agent_status["settings"]["api_key"] = runtime_api_key
+            if runtime_planner_api_key is not None:
+                gui_app.agent_status["settings"]["planner_api_key"] = runtime_planner_api_key
         _sync_llm_runtime_config()
 
         self._json_response({"success": True, "settings": _public_settings()})
@@ -1528,29 +1570,43 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
 
         with gui_app.status_lock:
             current = dict(gui_app.agent_status.get("settings", {}))
-            current_key = str(current.get("api_key", "") or "")
-        settings, runtime_api_key = validate_settings(payload, current)
-        model_type = settings["model_type"]
+            current_exec_key = str(current.get("api_key", "") or "")
+            current_planner_key = str(current.get("planner_api_key", "") or "")
+        settings, runtime_api_key, runtime_planner_api_key = validate_provider_settings(payload, current)
+        target = str(payload.get("target", "executor") or "executor").strip().lower()
+        is_planner = target == "planner"
+        model_type = settings["planner_model_type"] if is_planner else settings["model_type"]
         if model_type == "local":
+            port = 8090 if is_planner else 8089
+            role_label = "Local planner server" if is_planner else "Local model server"
             try:
-                resp = requests.get("http://127.0.0.1:8089/health", timeout=2)
+                resp = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
                 if resp.status_code == 200:
-                    self._json_response({"success": True, "message": "Local model server is healthy.", "models": []})
+                    self._json_response({"success": True, "message": f"{role_label} is healthy.", "models": []})
                     return
-                self._error(502, f"Local model server returned HTTP {resp.status_code}.")
+                self._error(502, f"{role_label} returned HTTP {resp.status_code}.")
                 return
             except requests.RequestException:
-                self._error(502, "Local model server is not reachable on port 8089.")
+                hint = " Starts automatically on first chat." if is_planner else ""
+                self._error(502, f"{role_label} is not reachable on port {port}.{hint}")
                 return
 
-        candidate_key = runtime_api_key if runtime_api_key else current_key
-        resolved_key, key_source = resolve_provider_api_key(model_type, candidate_key)
+        if is_planner:
+            candidate_exec = runtime_api_key if runtime_api_key else current_exec_key
+            candidate_planner = runtime_planner_api_key if runtime_planner_api_key else current_planner_key
+            resolved_key, key_source = _resolve_planner_key(settings, candidate_planner, candidate_exec)
+            base_url_override = settings.get("planner_cloud_base_url", "")
+        else:
+            candidate_key = runtime_api_key if runtime_api_key else current_exec_key
+            resolved_key, key_source = resolve_provider_api_key(model_type, candidate_key)
+            base_url_override = settings.get("cloud_base_url", "")
+
         if not resolved_key:
             self._error(400, "Enter an API key or set the provider environment variable first.")
             return
 
         spec = PROVIDER_SPECS[model_type]
-        base_url = (settings.get("cloud_base_url") or spec["default_base_url"]).rstrip("/")
+        base_url = (base_url_override or spec["default_base_url"]).rstrip("/")
         if model_type == "anthropic":
             try:
                 resp = requests.get(
@@ -1590,12 +1646,43 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+        selected_model = (settings["planner_model_path"] if is_planner else settings["model_path"]).strip()
+        if selected_model:
+            try:
+                if model_type == "anthropic":
+                    anth_url = base_url if base_url.endswith("/messages") else (f"{base_url}/messages" if base_url.endswith("/v1") else f"{base_url}/v1/messages")
+                    probe = requests.post(
+                        anth_url,
+                        headers={"x-api-key": resolved_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
+                        json={"model": selected_model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]},
+                        timeout=10,
+                    )
+                else:
+                    chat_url = f"{base_url}/chat/completions" if base_url.endswith("/v1") else f"{base_url}/v1/chat/completions"
+                    probe = requests.post(
+                        chat_url,
+                        headers={"Authorization": f"Bearer {resolved_key}", "Content-Type": "application/json"},
+                        json={"model": selected_model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]},
+                        timeout=10,
+                    )
+                if probe.status_code == 402:
+                    self._error(402, f"Connected to {spec['label']}, but '{selected_model}' returned HTTP 402 (credits or paid tier required).")
+                    return
+                if probe.status_code in (400, 404):
+                    self._error(400, f"Connected to {spec['label']}, but model '{selected_model}' was rejected (HTTP {probe.status_code}). Check the model ID.")
+                    return
+                if probe.status_code in (401, 403):
+                    self._error(401, f"Authentication failed for '{selected_model}' on {spec['label']} (HTTP {probe.status_code}).")
+                    return
+            except requests.RequestException:
+                pass
+
         self._json_response(
             {
                 "success": True,
                 "provider": model_type,
                 "key_source": key_source,
-                "message": f"Connected to {spec['label']} ({len(discovered_models)} models listed)." if discovered_models else f"Connected to {spec['label']}.",
+                "message": f"Connected & verified '{selected_model}' on {spec['label']}." if selected_model else (f"Connected to {spec['label']} ({len(discovered_models)} models listed)." if discovered_models else f"Connected to {spec['label']}."),
                 "models": discovered_models,
             }
         )

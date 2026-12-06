@@ -439,39 +439,81 @@
           <header class="utility-header"><div><button class="icon-button back-to-chat" type="button" aria-label="Back to chat"><svg><use href="#i-back" /></svg></button><h1 id="settings-title">Settings</h1></div></header>
           <form class="settings-form" id="settings-form">
             <section class="settings-section" id="model-provider-settings">
-              <div><h2>Model &amp; Cloud Provider</h2><p>Run on-device or connect to cloud vision and language models. API keys stay in memory for this session only.</p></div>
+              <div><h2>Model &amp; Cloud Providers</h2><p>Choose separate local or cloud inference providers for execution (screen &amp; actions) and planning (chat &amp; reasoning). API keys stay in memory only.</p></div>
               <div class="settings-fields">
-                <label class="select-field">
-                  <span>Inference provider</span>
-                  <div class="select-wrap">
-                    <select id="model-type"></select>
-                    <svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                <div class="provider-role-card" id="executor-provider-card">
+                  <div class="provider-role-head">
+                    <strong>Executor Model</strong>
+                    <small>Vision grounding &amp; desktop actions</small>
                   </div>
-                </label>
-                <label class="select-field">
-                  <span id="model-path-label">Model path or identifier</span>
-                  <input id="model-path" type="text" maxlength="512" autocomplete="off" placeholder="Select a preset or enter a model identifier" />
-                </label>
-                <div class="model-presets" id="model-preset-chips" hidden></div>
-                <div class="cloud-provider-fields" id="cloud-provider-fields" hidden>
                   <label class="select-field">
-                    <span>API key (session only)</span>
-                    <input id="provider-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Paste provider token or API key" />
-                    <small class="field-hint" id="api-key-status">API keys are kept in memory only and never written to disk.</small>
+                    <span>Inference provider</span>
+                    <div class="select-wrap">
+                      <select id="model-type"></select>
+                      <svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                    </div>
                   </label>
                   <label class="select-field">
-                    <span>Custom endpoint URL (optional)</span>
-                    <input id="cloud-base-url" type="url" maxlength="512" autocomplete="off" placeholder="Default provider endpoint" />
-                    <small class="field-hint">Leave blank to use the provider default, or enter a dedicated inference endpoint URL.</small>
+                    <span id="model-path-label">Model path or identifier</span>
+                    <input id="model-path" type="text" maxlength="512" autocomplete="off" placeholder="Select a preset or enter a model identifier" />
                   </label>
-                  <label class="toggle-row" id="cloud-planner-wrap">
-                    <span><strong>Use cloud model for chat &amp; planning</strong><small>Route chat and desktop planning through the selected cloud provider instead of the local planner.</small></span>
-                    <input id="use-cloud-planner" type="checkbox" />
-                  </label>
+                  <div class="model-presets" id="model-preset-chips" hidden></div>
+                  <div class="cloud-provider-fields" id="cloud-provider-fields" hidden>
+                    <label class="select-field">
+                      <span>API key (session only)</span>
+                      <input id="provider-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Paste provider token or API key" />
+                      <small class="field-hint" id="api-key-status">API keys are kept in memory only and never written to disk.</small>
+                    </label>
+                    <label class="select-field">
+                      <span>Custom endpoint URL (optional)</span>
+                      <input id="cloud-base-url" type="url" maxlength="512" autocomplete="off" placeholder="Default provider endpoint" />
+                      <small class="field-hint">Leave blank to use the provider default, or enter a dedicated inference endpoint URL.</small>
+                    </label>
+                  </div>
                   <div class="provider-test-row">
-                    <button class="secondary-button" id="test-provider-btn" type="button">Test connection</button>
+                    <button class="secondary-button" id="test-provider-btn" type="button">Test executor connection</button>
                     <span class="provider-test-status" id="provider-test-status" role="status"></span>
                   </div>
+                </div>
+
+                <div class="provider-role-card" id="planner-provider-card">
+                  <div class="provider-role-head">
+                    <strong>Planner Model</strong>
+                    <small>Chat, task planning &amp; personal memory</small>
+                  </div>
+                  <label class="select-field">
+                    <span>Inference provider</span>
+                    <div class="select-wrap">
+                      <select id="planner-model-type"></select>
+                      <svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                    </div>
+                  </label>
+                  <label class="select-field">
+                    <span id="planner-model-path-label">Local GGUF model path</span>
+                    <input id="planner-model-path" type="text" maxlength="512" autocomplete="off" placeholder="Select a preset or enter a model identifier" />
+                  </label>
+                  <div class="model-presets" id="planner-preset-chips" hidden></div>
+                  <div class="cloud-provider-fields" id="planner-cloud-fields" hidden>
+                    <label class="select-field">
+                      <span>API key (session only)</span>
+                      <input id="planner-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Optional if same provider as Executor" />
+                      <small class="field-hint" id="planner-api-key-status">API keys are kept in memory only and never written to disk.</small>
+                    </label>
+                    <label class="select-field">
+                      <span>Custom endpoint URL (optional)</span>
+                      <input id="planner-cloud-base-url" type="url" maxlength="512" autocomplete="off" placeholder="Default provider endpoint" />
+                      <small class="field-hint">Leave blank to use the provider default, or enter a dedicated inference endpoint URL.</small>
+                    </label>
+                  </div>
+                  <div class="provider-test-row">
+                    <button class="secondary-button" id="test-planner-btn" type="button">Test planner connection</button>
+                    <span class="provider-test-status" id="planner-test-status" role="status"></span>
+                  </div>
+                </div>
+                <div class="provider-save-row">
+                  <span class="settings-dirty-pill" id="settings-dirty-pill" hidden>Unsaved changes</span>
+                  <span class="provider-save-feedback" id="provider-save-feedback" role="status"></span>
+                  <button class="primary-button" id="save-providers-btn" type="submit">Save providers</button>
                 </div>
               </div>
             </section>

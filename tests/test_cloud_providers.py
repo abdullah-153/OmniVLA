@@ -32,6 +32,7 @@ from cogniagent.gui.control_plane import (
     RequestValidationError,
     resolve_provider_api_key,
     validate_cloud_base_url,
+    validate_provider_settings,
     validate_settings,
 )
 from cogniagent.perception.vlm_engine import LEGACY_JSON_CONTRACT, VLMEngine
@@ -45,6 +46,10 @@ class TestCloudProviders(unittest.TestCase):
             config.llm.api_key,
             config.llm.cloud_base_url,
             config.llm.use_cloud_planner,
+            config.llm.planner_model_type,
+            config.llm.planner_model,
+            config.llm.planner_api_key,
+            config.llm.planner_cloud_base_url,
         )
 
     def tearDown(self):
@@ -54,6 +59,10 @@ class TestCloudProviders(unittest.TestCase):
             config.llm.api_key,
             config.llm.cloud_base_url,
             config.llm.use_cloud_planner,
+            config.llm.planner_model_type,
+            config.llm.planner_model,
+            config.llm.planner_api_key,
+            config.llm.planner_cloud_base_url,
         ) = self._orig_llm
 
     def test_validate_settings_accepts_huggingface_and_holo_cloud(self):
@@ -220,6 +229,110 @@ class TestCloudProviders(unittest.TestCase):
 
         config.llm.use_cloud_planner = False
         self.assertIsNone(server_manager._cloud_planner_config())
+
+    def test_separate_executor_and_planner_providers(self):
+        from cogniagent.gui import server_manager
+
+        current = {
+            "model_path": "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf",
+            "planner_model_path": "models/Spark-X2.5-4B-Q4_K_M.gguf",
+            "model_type": "local",
+            "planner_model_type": "local",
+        }
+        # Local executor + Anthropic planner
+        settings, exec_key, planner_key = validate_provider_settings(
+            {
+                "model_type": "local",
+                "model_path": "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf",
+                "planner_model_type": "anthropic",
+                "planner_model_path": "claude-sonnet-4-20250514",
+                "planner_api_key": "sk-ant-planner",
+            },
+            current,
+        )
+        self.assertEqual(settings["model_type"], "local")
+        self.assertEqual(settings["planner_model_type"], "anthropic")
+        self.assertEqual(settings["planner_model_path"], "claude-sonnet-4-20250514")
+        self.assertIsNone(exec_key)
+        self.assertEqual(planner_key, "sk-ant-planner")
+
+        with self.assertRaises(RequestValidationError):
+            validate_provider_settings(
+                {"planner_model_type": "openai", "planner_model_path": "models/local.gguf"},
+                current,
+            )
+
+        # Verify runtime routing picks independent planner config even when executor is local
+        config.llm.model_type = "local"
+        config.llm.model = "models/Holo-3.1-4B-abliterated-rdo.Q4_K_M.gguf"
+        config.llm.api_key = ""
+        config.llm.planner_model_type = "huggingface"
+        config.llm.planner_model = "Qwen/Qwen2.5-72B-Instruct"
+        config.llm.planner_api_key = "hf_planner_key"
+        config.llm.planner_cloud_base_url = ""
+        config.llm.use_cloud_planner = False
+
+        cfg = server_manager._cloud_planner_config()
+        self.assertIsNotNone(cfg)
+        url, headers, model = cfg
+        self.assertEqual(url, "https://router.huggingface.co/v1/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer hf_planner_key")
+        self.assertEqual(model, "Qwen/Qwen2.5-72B-Instruct")
+
+        # Anthropic planner config uses /v1/messages and x-api-key header
+        config.llm.planner_model_type = "anthropic"
+        config.llm.planner_model = "claude-sonnet-4-20250514"
+        config.llm.planner_api_key = "sk-ant-key"
+        ant_cfg = server_manager._cloud_planner_config()
+        self.assertEqual(ant_cfg[0], "https://api.anthropic.com/v1/messages")
+        self.assertEqual(ant_cfg[1]["x-api-key"], "sk-ant-key")
+        self.assertEqual(ant_cfg[2], "claude-sonnet-4-20250514")
+
+    def test_persisted_dual_provider_settings_survive_database_reload(self):
+        from cogniagent.gui import server
+
+        settings, _, _ = validate_provider_settings(
+            {
+                "model_type": "holo_cloud",
+                "model_path": "holo4-35b-a3b",
+                "cloud_base_url": "https://api.hcompany.ai/v1",
+                "planner_model_type": "huggingface",
+                "planner_model_path": "Qwen/Qwen2.5-72B-Instruct",
+                "planner_cloud_base_url": "https://router.huggingface.co/v1",
+                "api_key": "hai_runtime_only",
+                "planner_api_key": "hf_runtime_only",
+            },
+            server.DEFAULT_SETTINGS,
+        )
+        raw_db = {
+            "active_chat_id": "chat-1",
+            "chats": [{"id": "chat-1", "title": "New chat", "chat_history": []}],
+            "settings": {**settings, "api_key": "stale", "planner_api_key": "stale"},
+        }
+        reloaded = server._normalize_database(raw_db)
+        reloaded_settings = reloaded["settings"]
+        self.assertEqual(reloaded_settings["model_type"], "holo_cloud")
+        self.assertEqual(reloaded_settings["model_path"], "holo4-35b-a3b")
+        self.assertEqual(reloaded_settings["planner_model_type"], "huggingface")
+        self.assertEqual(reloaded_settings["planner_model_path"], "Qwen/Qwen2.5-72B-Instruct")
+        self.assertNotIn("api_key", reloaded_settings)
+        self.assertNotIn("planner_api_key", reloaded_settings)
+
+    def test_format_planner_http_error_surfaces_402_and_auth_hints(self):
+        from cogniagent.gui import server_manager
+
+        resp_402 = MagicMock()
+        resp_402.status_code = 402
+        resp_402.json.return_value = {"error": {"message": "Monthly included credits exceeded"}}
+        msg_402 = server_manager._format_planner_http_error(resp_402, is_cloud=True)
+        self.assertIn("HTTP 402", msg_402)
+        self.assertIn("credits or paid tier required", msg_402)
+
+        resp_401 = MagicMock()
+        resp_401.status_code = 401
+        resp_401.json.return_value = {}
+        msg_401 = server_manager._format_planner_http_error(resp_401, is_cloud=True)
+        self.assertIn("authentication failed", msg_401)
 
     def test_provider_specs_include_holo_and_huggingface(self):
         self.assertIn("huggingface", PROVIDER_SPECS)

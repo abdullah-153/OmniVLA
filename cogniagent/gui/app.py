@@ -71,7 +71,9 @@ def get_safe_status(*, include_media: bool = True):
         safe_status = copy.deepcopy(agent_status)
         safe_settings = safe_status.get("settings", {})
         safe_settings.pop("api_key", None)
+        safe_settings.pop("planner_api_key", None)
         safe_settings["api_key_configured"] = bool(agent_status.get("settings", {}).get("api_key"))
+        safe_settings["planner_api_key_configured"] = bool(agent_status.get("settings", {}).get("planner_api_key"))
         safe_status["settings"] = safe_settings
         if not include_media:
             safe_status.pop("latest_screenshot_b64", None)
@@ -104,9 +106,12 @@ agent_status = {
         "enable_recording": False,
         "memory_enabled": False,
         "model_type": "local",
+        "planner_model_type": "local",
         "cloud_base_url": "",
+        "planner_cloud_base_url": "",
         "use_cloud_planner": False,
-        "api_key": ""
+        "api_key": "",
+        "planner_api_key": "",
     },
     "critic_review": {
         "status": "CORRECT",
@@ -535,16 +540,25 @@ def execute_agent_task(task, run_policy=None):
     
     try:
         from cogniagent.gui.control_plane import resolve_provider_api_key
-        model_type = agent_status["settings"].get("model_type", "local")
+        active_settings = dict(agent_status.get("settings", {}))
+        model_type = str(active_settings.get("model_type", "local") or "local").strip().lower()
+        planner_model_type = str(active_settings.get("planner_model_type", "local") or "local").strip().lower()
         config.llm.model_type = model_type
-        config.llm.model = agent_status["settings"]["model_path"]
-        config.llm.temperature = agent_status["settings"]["temperature"]
-        resolved_key, _ = resolve_provider_api_key(model_type, agent_status["settings"].get("api_key", ""))
+        config.llm.planner_model_type = planner_model_type
+        config.llm.model = active_settings["model_path"]
+        config.llm.temperature = active_settings["temperature"]
+        resolved_key, _ = resolve_provider_api_key(model_type, active_settings.get("api_key", ""))
+        raw_planner_key = active_settings.get("planner_api_key", "")
+        if not raw_planner_key and planner_model_type == model_type:
+            raw_planner_key = active_settings.get("api_key", "")
+        resolved_planner_key, _ = resolve_provider_api_key(planner_model_type, raw_planner_key)
         config.llm.api_key = resolved_key
-        config.llm.cloud_base_url = agent_status["settings"].get("cloud_base_url", "")
-        config.llm.use_cloud_planner = bool(agent_status["settings"].get("use_cloud_planner", False))
-        config.llm.planner_model = agent_status["settings"].get("planner_model_path", config.llm.planner_model)
-        config.memory.enabled = bool(agent_status["settings"].get("memory_enabled", False))
+        config.llm.planner_api_key = resolved_planner_key
+        config.llm.cloud_base_url = active_settings.get("cloud_base_url", "")
+        config.llm.planner_cloud_base_url = active_settings.get("planner_cloud_base_url", "")
+        config.llm.use_cloud_planner = bool(active_settings.get("use_cloud_planner", False))
+        config.llm.planner_model = active_settings.get("planner_model_path", config.llm.planner_model)
+        config.memory.enabled = bool(active_settings.get("memory_enabled", False))
         try:
             config.llm.context_size = max(2048, min(int(config.llm.context_size), 4096))
         except (TypeError, ValueError):
@@ -917,7 +931,7 @@ class OmniVLA_GUI:
 
 def sync_chats_on_startup():
     db_path = "chats_db.json"
-    from cogniagent.gui.server import db_lock, load_chats_db
+    from cogniagent.gui.server import _sync_llm_runtime_config, db_lock, load_chats_db
     with db_lock:
         try:
             db = load_chats_db()
@@ -932,6 +946,7 @@ def sync_chats_on_startup():
                 logging.info(f"Loaded active settings from {db_path} on startup.")
         except Exception as e:
             logging.error(f"Failed to sync chats on startup: {e}")
+    _sync_llm_runtime_config()
 
 def shutdown_runtime(*, include_console: bool = True) -> None:
     """Stop the active run and release all owned model/runtime processes."""
@@ -957,6 +972,11 @@ def shutdown_runtime(*, include_console: bool = True) -> None:
 
 def main():
     global server_process, planner_process, console_process
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(override=False)
+    except ImportError:
+        pass
     from cogniagent.gui.server import WebUIRequestHandler, local_session_token
     # This credential is inherited only by our Electron child processes.
     os.environ["OMNIVLA_SESSION_TOKEN"] = local_session_token
@@ -998,8 +1018,13 @@ def main():
         start_telemetry_thread()
         
         def init_models_sequential():
-            logging.info("Pre-initializing VLA model on startup...")
-            start_llama_server(max_gpu=True)
+            with status_lock:
+                exec_type = str(agent_status.get("settings", {}).get("model_type", "local") or "local").strip().lower()
+            if exec_type == "local":
+                logging.info("Pre-initializing VLA model on startup...")
+                start_llama_server(max_gpu=True)
+            else:
+                logging.info("Saved executor provider is %s; skipping local VLA llama-server preload.", exec_type)
             # The CPU planner starts on demand and unloads after each plan so
             # browsers and other desktop apps retain enough system memory.
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "omnivla-app-v19-fresh";
+const CACHE_NAME = "omnivla-app-v20-dual";
 const APP_SHELL = [
   "/",
   "/assets/app.css?v=19",

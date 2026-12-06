@@ -32,8 +32,11 @@ class LLMConfig:
         else "models/Qwen3.5-4B.Q4_K_M.gguf"
     )
     model_type: str = "local"
+    planner_model_type: str = "local"
     api_key: str = ""
+    planner_api_key: str = ""
     cloud_base_url: str = ""
+    planner_cloud_base_url: str = ""
     use_cloud_planner: bool = False
     context_size: int = 4096
     # Includes the model's private reasoning plus one native tool call.

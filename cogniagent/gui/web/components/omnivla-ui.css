@@ -860,6 +860,59 @@
   cursor: pointer;
 }
 
+.provider-role-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 13px;
+  border: 1px solid rgba(28, 28, 25, 0.1);
+  background: #fafaf7;
+}
+
+.provider-role-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.provider-role-head strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: #1f1f1c;
+}
+
+.provider-role-head small {
+  font-size: 11px;
+  color: #6d6d66;
+}
+
+.provider-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.provider-save-feedback {
+  font-size: 11.5px;
+  color: #65655e;
+}
+
+.settings-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fff4e8;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  color: #a1520a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 /* ── Live Task Banner + Inline ThinkingOrb ─────────────────────────────── */
 .live-task-banner {
   background: linear-gradient(90deg, #fff5eb 0%, #fffaf4 100%);

@@ -42,7 +42,13 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
         "label": "Holo Native Cloud (H Company)",
         "default_base_url": "https://api.hcompany.ai/v1",
         "default_model": "holo4-35b-a3b",
+        "default_planner_model": "holo4-35b-a3b",
         "preset_models": [
+            "holo4-35b-a3b",
+            "holo4-27b",
+            "holo3-1-35b-a3b",
+        ],
+        "planner_preset_models": [
             "holo4-35b-a3b",
             "holo4-27b",
             "holo3-1-35b-a3b",
@@ -54,11 +60,18 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
         "label": "Hugging Face Cloud",
         "default_base_url": "https://router.huggingface.co/v1",
         "default_model": "Qwen/Qwen2.5-VL-72B-Instruct",
+        "default_planner_model": "Qwen/Qwen2.5-72B-Instruct",
         "preset_models": [
             "Qwen/Qwen2.5-VL-72B-Instruct",
             "Qwen/Qwen2.5-VL-7B-Instruct",
             "Hcompany/Holo1.5-7B",
             "meta-llama/Llama-3.2-11B-Vision-Instruct",
+        ],
+        "planner_preset_models": [
+            "Qwen/Qwen2.5-72B-Instruct",
+            "Qwen/Qwen2.5-VL-72B-Instruct",
+            "meta-llama/Llama-3.3-70B-Instruct",
+            "deepseek-ai/DeepSeek-V3",
         ],
         "env_vars": ("HF_TOKEN", "HUGGINGFACE_API_KEY"),
         "supports_cloud_planner": True,
@@ -67,7 +80,9 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
         "label": "OpenAI Cloud",
         "default_base_url": "https://api.openai.com/v1",
         "default_model": "gpt-4o",
+        "default_planner_model": "gpt-4o",
         "preset_models": ["gpt-4o", "gpt-4o-mini"],
+        "planner_preset_models": ["gpt-4o", "gpt-4o-mini"],
         "env_vars": ("OPENAI_API_KEY",),
         "supports_cloud_planner": True,
     },
@@ -75,9 +90,11 @@ PROVIDER_SPECS: dict[str, dict[str, Any]] = {
         "label": "Anthropic Cloud",
         "default_base_url": "https://api.anthropic.com/v1/messages",
         "default_model": "claude-sonnet-4-20250514",
+        "default_planner_model": "claude-sonnet-4-20250514",
         "preset_models": ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
+        "planner_preset_models": ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest"],
         "env_vars": ("ANTHROPIC_API_KEY",),
-        "supports_cloud_planner": False,
+        "supports_cloud_planner": True,
     },
 }
 
@@ -201,7 +218,9 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
         "enable_recording": current.get("enable_recording", False),
         "memory_enabled": current.get("memory_enabled", False),
         "model_type": current.get("model_type", "local"),
+        "planner_model_type": current.get("planner_model_type", "local"),
         "cloud_base_url": current.get("cloud_base_url", ""),
+        "planner_cloud_base_url": current.get("planner_cloud_base_url", ""),
         "use_cloud_planner": current.get("use_cloud_planner", False),
     }
 
@@ -217,12 +236,26 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
     elif model_type == "local":
         settings["cloud_base_url"] = ""
 
+    planner_model_type = str(settings.get("planner_model_type", "local") or "local").lower()
+    if "planner_model_type" in payload:
+        planner_model_type = _require_text(payload["planner_model_type"], "planner model type", 32).lower()
+        if planner_model_type not in ALLOWED_MODEL_TYPES:
+            raise RequestValidationError("planner model type is not supported.")
+        settings["planner_model_type"] = planner_model_type
+
+    if "planner_cloud_base_url" in payload:
+        settings["planner_cloud_base_url"] = validate_cloud_base_url(payload["planner_cloud_base_url"])
+    elif planner_model_type == "local":
+        settings["planner_cloud_base_url"] = ""
+
     if "use_cloud_planner" in payload:
         use_cloud_planner = payload["use_cloud_planner"]
         if not isinstance(use_cloud_planner, bool):
             raise RequestValidationError("use cloud planner must be true or false.")
         settings["use_cloud_planner"] = use_cloud_planner
-    if not PROVIDER_SPECS.get(model_type, {}).get("supports_cloud_planner", False):
+    elif "planner_model_type" in payload:
+        settings["use_cloud_planner"] = planner_model_type != "local"
+    if planner_model_type == "local" and not PROVIDER_SPECS.get(model_type, {}).get("supports_cloud_planner", False):
         settings["use_cloud_planner"] = False
 
     if "temperature" in payload:
@@ -258,11 +291,13 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
 
     planner_model_path = _require_text(
         payload.get("planner_model_path", settings["planner_model_path"]),
-        "planner model path",
+        "planner model path" if planner_model_type == "local" else "planner model identifier",
         MAX_MODEL_PATH_CHARACTERS,
     )
-    if not planner_model_path.lower().endswith(".gguf"):
-        raise RequestValidationError("planner model path must point to a .gguf file.")
+    if planner_model_type == "local" and not planner_model_path.lower().endswith(".gguf"):
+        raise RequestValidationError("planner model path must point to a .gguf file for local execution.")
+    if planner_model_type != "local" and planner_model_path.lower().endswith(".gguf"):
+        raise RequestValidationError("Cloud planner providers need a provider model identifier, not a .gguf file.")
     settings["planner_model_path"] = planner_model_path
 
     runtime_api_key = None
@@ -272,6 +307,17 @@ def validate_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple
         )
 
     return settings, runtime_api_key
+
+
+def validate_provider_settings(payload: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str, Any], str | None, str | None]:
+    """Validate settings plus optional runtime-only executor and planner API keys."""
+    settings, runtime_api_key = validate_settings(payload, current)
+    runtime_planner_api_key = None
+    if "planner_api_key" in payload:
+        runtime_planner_api_key = _require_text(
+            payload["planner_api_key"], "planner API key", MAX_API_KEY_CHARACTERS, allow_empty=True
+        )
+    return settings, runtime_api_key, runtime_planner_api_key
 
 
 def default_safety_policy() -> dict[str, Any]:
