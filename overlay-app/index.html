@@ -12,39 +12,67 @@
         <i class="screen-edge edge-top"></i><i class="screen-edge edge-right"></i>
         <i class="screen-edge edge-bottom"></i><i class="screen-edge edge-left"></i>
       </div>
-      <section class="run-beacon" id="run-beacon" aria-label="Task status">
-        <div class="beacon-header">
-          <button class="beacon-toggle" id="beacon-toggle" type="button" aria-expanded="false" aria-controls="beacon-drawer">
-            <span class="status-indicator" aria-hidden="true"><i></i></span>
-            <span class="capsule-action-text" id="capsule-action-text">Ready</span>
-            <span class="phase-duration" id="phase-duration">Standing by</span>
-            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-          </button>
-          <button class="beacon-close-btn" id="beacon-close-btn" title="Quit OmniVLA" aria-label="Quit OmniVLA" type="button">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
-          </button>
-        </div>
+      <div class="overlay-hud-dock" id="overlay-hud-dock">
+        <svg class="overlay-goo-svg" id="overlay-goo-svg" aria-hidden="true">
+          <defs>
+            <filter id="overlay-goo" x="-25%" y="-35%" width="150%" height="170%">
+              <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur" />
+              <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11" result="goo" />
+              <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+            </filter>
+          </defs>
+          <g filter="url(#overlay-goo)" id="overlay-goo-layer">
+            <rect id="goo-trail-rect" x="36" y="36" width="320" height="44" rx="22" fill="#131418" />
+            <rect id="goo-main-rect" x="36" y="36" width="320" height="44" rx="22" fill="#131418" />
+          </g>
+        </svg>
 
-        <div class="beacon-expanded-drawer" id="beacon-drawer"><div class="drawer-content">
-          <p class="action-text" id="action-text">Reading the screen.</p>
-          <section class="trace-panel" aria-label="Recent activity">
-            <div class="trace-heading"><span>Activity</span><span id="trace-count">No actions yet</span></div>
-            <ol class="trace-list" id="trace-list"></ol>
-          </section>
-          <section class="hitl-panel" id="hitl-panel" hidden>
-            <p class="hitl-question" id="hitl-question">Input is needed.</p>
-            <div class="hitl-controls">
-              <button id="hitl-approve" type="button" hidden>Approve</button><button id="hitl-deny" type="button" hidden>Deny</button><input aria-label="Operator response" autocomplete="off" id="hitl-input" maxlength="2000" placeholder="Type your response" />
-              <button id="hitl-submit" type="button">Send</button>
+        <section class="run-beacon" id="run-beacon" aria-label="Task status">
+          <div class="beacon-wave-wash" id="beacon-wave-wash" aria-hidden="true"></div>
+          <div class="beacon-header">
+            <button class="beacon-toggle" id="beacon-toggle" type="button" aria-expanded="false" aria-controls="beacon-drawer">
+              <span class="status-indicator" aria-hidden="true"><i></i></span>
+              <span class="capsule-action-text" id="capsule-action-text">Working</span>
+              <span class="phase-duration" id="phase-duration">0s</span>
+              <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+            </button>
+            <div class="beacon-inline-controls">
+              <button class="sat-btn" id="sat-pause-btn" type="button" title="Pause or Resume" aria-label="Pause or Resume">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4v8M10.5 4v8" /></svg>
+              </button>
+              <button class="sat-btn sat-stop" id="sat-stop-btn" type="button" title="Stop task" aria-label="Stop task">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.4" /></svg>
+              </button>
+              <button class="beacon-close-btn" id="beacon-close-btn" title="Quit OmniVLA" aria-label="Quit OmniVLA" type="button">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+              </button>
             </div>
-          </section>
-          <footer class="beacon-controls">
-            <button id="pause-button" type="button">Pause</button>
-            <button id="stop-button" type="button">Stop</button>
-          </footer>
-        </div></div>
-      </section>
+          </div>
+
+          <div class="beacon-expanded-drawer" id="beacon-drawer"><div class="drawer-content">
+            <p class="action-text" id="action-text">Reading the screen.</p>
+            <section class="trace-panel" aria-label="Recent activity">
+              <div class="trace-heading"><span>Activity</span><span id="trace-count">No actions yet</span></div>
+              <div class="trace-target-pill" id="trace-target-pill" hidden></div>
+              <ol class="trace-list" id="trace-list"></ol>
+            </section>
+            <section class="hitl-panel" id="hitl-panel" hidden>
+              <p class="hitl-question" id="hitl-question">Input is needed.</p>
+              <div class="hitl-controls">
+                <button id="hitl-approve" type="button" hidden>Approve</button><button id="hitl-deny" type="button" hidden>Deny</button><button id="hitl-steer-toggle" class="hitl-steer-link" type="button" hidden>Steer / edit</button><input aria-label="Operator response" autocomplete="off" id="hitl-input" maxlength="2000" placeholder="Type custom guidance or reply" />
+                <button id="hitl-submit" type="button">Send</button>
+              </div>
+            </section>
+            <footer class="beacon-controls">
+              <button id="overlay-retry-button" type="button" hidden>Retry</button>
+              <button id="pause-button" type="button">Pause</button>
+              <button id="stop-button" type="button">Stop</button>
+            </footer>
+          </div></div>
+        </section>
+      </div>
     </main>
-    <script src="renderer.js"></script>
+    <script src="/assets/components/libraries-dev.js" defer></script>
+    <script src="renderer.js" defer></script>
   </body>
 </html>

@@ -525,11 +525,15 @@ def load_chats_db() -> dict[str, Any]:
         return copy.deepcopy(_db_cache)
 
 
-def save_chats_db(database: dict[str, Any]) -> None:
+def save_chats_db(database: dict[str, Any], *, create_backup: bool = True) -> None:
     global _db_cache
     with db_lock:
         normalized = _normalize_database(copy.deepcopy(database))
-        StateStore(CHATS_DB_PATH).save(normalized)
+        store = StateStore(CHATS_DB_PATH)
+        if create_backup:
+            store.save(normalized)
+        else:
+            store.save(normalized, create_backup=False)
         _db_cache = normalized
 
 
@@ -596,7 +600,7 @@ def persist_chat_execution(chat_id: str | None, state: dict[str, Any]) -> None:
             return
         chat["execution"] = _normalize_execution_snapshot(state)
         chat["updated_at"] = int(time.time())
-        save_chats_db(database)
+        save_chats_db(database, create_backup=False)
 
 
 def _active_plan(database: dict[str, Any]) -> dict[str, Any] | None:

@@ -2,7 +2,13 @@ import unittest
 
 from cogniagent.gui.app import summarize_timing_samples
 from cogniagent.gui.server import _normalize_run_metrics
-from evaluate_runs import evaluate_database
+from contextlib import closing
+import json
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from evaluate_runs import evaluate_database, load_database
 
 
 class RunEvaluationTests(unittest.TestCase):
@@ -38,6 +44,16 @@ class RunEvaluationTests(unittest.TestCase):
         self.assertEqual(report["overall"]["success_rate"], 1.0)
         self.assertEqual(len(report["profiles"]), 1)
         self.assertNotIn("private", str(report))
+
+    def test_load_database_reads_latest_sqlite_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "chats_db.sqlite3"
+            with closing(sqlite3.connect(db_path)) as conn, conn:
+                conn.execute("CREATE TABLE snapshots (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+                conn.execute("INSERT INTO snapshots(payload) VALUES (?)", (json.dumps({"chats": []}),))
+                conn.execute("INSERT INTO snapshots(payload) VALUES (?)", (json.dumps({"chats": [{"id": "c2"}]}),))
+            loaded = load_database(db_path)
+            self.assertEqual(loaded, {"chats": [{"id": "c2"}]})
 
 
 if __name__ == "__main__":

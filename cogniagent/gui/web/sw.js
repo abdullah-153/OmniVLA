@@ -1,5 +1,14 @@
 const CACHE_NAME = "omnivla-app-v19-fresh";
-const APP_SHELL = ["/", "/assets/app.css?v=19", "/assets/app.js?v=19", "/manifest.webmanifest", "/assets/icons/omnivla-mark.svg"];
+const APP_SHELL = [
+  "/",
+  "/assets/app.css?v=19",
+  "/assets/components/omnivla-ui.css",
+  "/assets/components/libraries-dev.js",
+  "/assets/components/omnivla-ui.js",
+  "/assets/app.js?v=19",
+  "/manifest.webmanifest",
+  "/assets/icons/omnivla-mark.svg",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));

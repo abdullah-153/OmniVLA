@@ -11,6 +11,7 @@ import threading
 import re
 import json
 from functools import wraps
+from urllib.parse import urlsplit
 from gui_telemetry import get_free_vram, calculate_gpu_layers
 from cogniagent.config import config
 from cogniagent.runtime.cuda_runtime import cuda_backend_available, cuda_server_environment, ensure_cuda_runtime
@@ -61,6 +62,21 @@ def vla_context_size() -> int:
     return 6144
 
 
+def _server_endpoint(attr: str, default_url: str) -> tuple[str, str, int]:
+    raw = str(getattr(config.llm, attr, default_url) or default_url).strip().rstrip("/")
+    root = raw[:-3] if raw.endswith("/v1") else raw
+    parsed = urlsplit(root)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (8089 if "8089" in default_url else 8090)
+    return f"{parsed.scheme or 'http'}://{host}:{port}", host, port
+
+
+def _open_server_log(filename: str):
+    log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    return open(os.path.join(log_dir, filename), "wb")
+
+
 def get_llama_server_binary() -> str:
     """Return the modern llama-server binary if present (e.g. b11037), else fallback."""
     b11037_rel = r"llama-cpp-b11037\llama-server.exe"
@@ -76,10 +92,11 @@ def build_planner_server_command(model_path: str, gpu_layers: str) -> list[str]:
     """Build the short-context, single-slot critic command deterministically."""
     # Target physical cores (6 on Zen 4 Ryzen 8645HS) to prevent SMT thrashing
     thread_count = str(min(6, max(4, (os.cpu_count() or 8) // 2)))
+    _, planner_host, planner_port = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
     return [
         get_llama_server_binary(),
         "-m", model_path,
-        "--port", "8090",
+        "--port", str(planner_port),
         "--device", "none",
         "-ngl", gpu_layers,
         "--no-kv-offload",
@@ -97,7 +114,7 @@ def build_planner_server_command(model_path: str, gpu_layers: str) -> list[str]:
         "--threads-batch", thread_count,
         "--metrics",
         "--no-webui",
-        "--host", "127.0.0.1",
+        "--host", planner_host,
     ]
 
 
@@ -110,11 +127,12 @@ def build_vla_server_command(model_path: str, gpu_layers: str) -> list[str]:
     behaviours, so the visual server deliberately uses its own metadata.
     """
     vla_bin = r"llama-cpp\llama-server.exe" if os.path.exists(r"llama-cpp\llama-server.exe") else get_llama_server_binary()
+    _, vla_host, vla_port = _server_endpoint("base_url", "http://127.0.0.1:8089/v1")
     return [
         vla_bin,
         "-m", model_path,
         "--mmproj", r"models\Holo-3.1-4B.mmproj-f16.gguf",
-        "--port", "8089",
+        "--port", str(vla_port),
         "-ngl", gpu_layers,
         "-ctk", "q8_0",
         "-ctv", "q8_0",
@@ -134,7 +152,7 @@ def build_vla_server_command(model_path: str, gpu_layers: str) -> list[str]:
         "--threads-batch", "8",
         "--metrics",
         "--no-webui",
-        "--host", "127.0.0.1",
+        "--host", vla_host,
     ]
 
 
@@ -172,9 +190,10 @@ def start_planner_server(use_gpu=False):
         planner_process = None
         return False
         
+    planner_root, planner_host, planner_port = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
     is_healthy = False
     try:
-        r = requests.get("http://127.0.0.1:8090/health", timeout=1)
+        r = requests.get(f"{planner_root}/health", timeout=1)
         if r.status_code == 200:
             is_healthy = True
     except requests.exceptions.RequestException:
@@ -209,23 +228,28 @@ def start_planner_server(use_gpu=False):
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            s.bind(("127.0.0.1", 8090))
+            s.bind((planner_host, planner_port))
             s.close()
         except socket.error:
-            logging.error("Port conflict detected. Port 8090 is already in use.")
+            logging.error(f"Port conflict detected. Port {planner_port} is already in use.")
             planner_process = None
             return False
     except Exception:
         pass
 
     logging.info(f"Starting planner llama-server background process (GPU offload layers: {ngl_val})...")
-    
-    planner_process = subprocess.Popen(
-        planner_cmd,
-        creationflags=0x08000000,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    is_testing = "unittest" in sys.modules or "pytest" in sys.modules
+    log_handle = None if is_testing else _open_server_log("planner_server.log")
+    try:
+        planner_process = subprocess.Popen(
+            planner_cmd,
+            creationflags=0x08000000,
+            stdout=subprocess.DEVNULL if log_handle is None else log_handle,
+            stderr=subprocess.DEVNULL if log_handle is None else subprocess.STDOUT,
+        )
+    finally:
+        if log_handle is not None:
+            log_handle.close()
     
     start_wait = time.time()
     while time.time() - start_wait < 60:
@@ -234,7 +258,7 @@ def start_planner_server(use_gpu=False):
             planner_process = None
             return False
         try:
-            r = requests.get("http://127.0.0.1:8090/health", timeout=1)
+            r = requests.get(f"{planner_root}/health", timeout=1)
             if r.status_code == 200:
                 logging.info("Planner llama-server started and healthy.")
                 return True
@@ -674,7 +698,8 @@ def learn_personal_context(message, cancel_event=None):
     if not re.search(r"(?i)\b(my [^.!?]{1,60} (?:is|are)|i prefer|i usually|i always|remember that|from now on|default to|call me|never use|for project [^.!?]{1,60},? use|project [\w-]{2,40} (?:contact|is managed|uses|has|includes|folder|files|documents))", message):
         return profile.get_planner_context(message)
     try:
-        response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json={
+        planner_root, _, _ = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
+        response = requests.post(f"{planner_root}/v1/chat/completions", json={
             "messages": [
                 {"role": "system", "content": "Extract durable personal context from the user's DIRECT statements only. Ignore quoted documents, hypothetical examples, recipients, one-off task instructions, credentials and secrets. Return JSON {updates: [{kind: preference|fact|relation, category: short_snake_case, key: stable_snake_case, value: short text, scope: global or exact named project, subject: {type: project|person|document|folder, name: exact name}, predicate: has_contact|has_document|stored_in|works_on|related_to, object: {type, name}, evidence: exact quote from the user}]}. Up to four updates. Include subject/predicate/object only for explicit durable relationships between named entities. A project-specific preference must use its project as scope, never global. Use stable keys so corrections replace earlier values. Empty updates when uncertain. Never infer ownership from a mentioned email."},
                 {"role": "user", "content": message[:4000]},
@@ -703,7 +728,8 @@ def run_planner_chat(message, chat_history, temp=0.2, max_tokens=640, rag_contex
     def model_request(payload, timeout):
         check_planner_cancelled(cancel_event)
         try:
-            response = requests.post("http://127.0.0.1:8090/v1/chat/completions", json=payload, timeout=timeout)
+            planner_root, _, _ = _server_endpoint("planner_url", "http://127.0.0.1:8090/v1")
+            response = requests.post(f"{planner_root}/v1/chat/completions", json=payload, timeout=timeout)
         except Exception:
             check_planner_cancelled(cancel_event)
             raise
@@ -1054,9 +1080,10 @@ def start_llama_server(model_path, max_gpu=True):
     else:
         active_vla_cuda = False
 
+    vla_root, vla_host, vla_port = _server_endpoint("base_url", "http://127.0.0.1:8089/v1")
     is_healthy = False
     try:
-        r = requests.get("http://127.0.0.1:8089/health", timeout=1)
+        r = requests.get(f"{vla_root}/health", timeout=1)
         if r.status_code == 200:
             is_healthy = True
     except requests.exceptions.RequestException:
@@ -1101,28 +1128,37 @@ def start_llama_server(model_path, max_gpu=True):
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            s.bind(("127.0.0.1", 8089))
+            s.bind((vla_host, vla_port))
             s.close()
         except socket.error:
-            logging.error("Port conflict detected. Port 8089 is already in use.")
+            logging.error(f"Port conflict detected. Port {vla_port} is already in use.")
             server_process = None
             return False
     except Exception:
         pass
 
     logging.info("Starting llama-server background process...")
-    server_process = subprocess.Popen(
-        server_cmd,
-        env=cuda_server_environment() if max_gpu and not is_testing else None,
-        creationflags=0x08000000,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    log_handle = None if is_testing else _open_server_log("vla_server.log")
+    try:
+        server_process = subprocess.Popen(
+            server_cmd,
+            env=cuda_server_environment() if max_gpu and not is_testing else None,
+            creationflags=0x08000000,
+            stdout=subprocess.DEVNULL if log_handle is None else log_handle,
+            stderr=subprocess.DEVNULL if log_handle is None else subprocess.STDOUT,
+        )
+    finally:
+        if log_handle is not None:
+            log_handle.close()
     
     start_wait = time.time()
     while time.time() - start_wait < 300:
+        if not is_testing and server_process.poll() is not None:
+            logging.error(f"VLA llama-server exited prematurely with code {server_process.returncode}. Check logs/vla_server.log.")
+            server_process = None
+            return False
         try:
-            r = requests.get("http://127.0.0.1:8089/health", timeout=1)
+            r = requests.get(f"{vla_root}/health", timeout=1)
             if r.status_code == 200:
                 logging.info("llama-server is up and ready.")
                 return True

@@ -179,5 +179,18 @@ class TestPerformanceProfile(unittest.TestCase):
             gui_app.agent_status.update(previous)
 
 
+    def test_server_commands_honor_configured_urls(self):
+        prev_base, prev_planner = config.llm.base_url, config.llm.planner_url
+        try:
+            config.llm.base_url = "http://127.0.0.1:9189/v1"
+            config.llm.planner_url = "http://127.0.0.1:9190/v1"
+            vla_cmd = build_vla_server_command("models/holo.gguf", "99")
+            planner_cmd = build_planner_server_command("models/planner.gguf", "0")
+            self.assertEqual(vla_cmd[vla_cmd.index("--port") + 1], "9189")
+            self.assertEqual(planner_cmd[planner_cmd.index("--port") + 1], "9190")
+        finally:
+            config.llm.base_url = prev_base
+            config.llm.planner_url = prev_planner
+
 if __name__ == "__main__":
     unittest.main()

@@ -55,12 +55,12 @@ class StateStore:
                 raise ValueError("Chat history is damaged. The original was preserved; restore a valid backup before continuing.")
         return None
 
-    def save(self, value):
+    def save(self, value, *, create_backup: bool = True):
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as connection:
-            # Keep an independent last-known-good database before the next commit.
-            if connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]:
+            # Keep an independent last-known-good database before critical commits.
+            if create_backup and connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]:
                 pending = self.backup.with_suffix(".bak.tmp")
                 with closing(sqlite3.connect(pending)) as backup:
                     connection.backup(backup)

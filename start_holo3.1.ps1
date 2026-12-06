@@ -33,10 +33,10 @@ param (
     [int]$GpuLayers = -1,
 
     [Parameter(Mandatory = $false)]
-    [int]$ContextSize = 4096,
+    [int]$ContextSize = 6144,
 
     [Parameter(Mandatory = $false)]
-    [int]$Port = 8080,
+    [int]$Port = 8089,
 
     [Parameter(Mandatory = $false)]
     [ValidateRange(1, 4)]
@@ -120,10 +120,17 @@ $Arguments = @(
     "-ctk", "q8_0",
     "-ctv", "q8_0",
     "-fa", "on",
+    "-fit", "on",
+    "-fitt", "512",
     "-c", $ContextSize,
     "-np", $ParallelSlots,
+    "--reasoning", "on",
+    "--reasoning-format", "deepseek",
+    "--image-min-tokens", "1536",
+    "--image-max-tokens", "2048",
     "--cache-prompt",
     "--batch-size", "512",
+    "--ubatch-size", "512",
     "--threads", "8",
     "--threads-batch", "8",
     "--port", $Port,

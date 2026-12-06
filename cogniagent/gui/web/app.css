@@ -107,10 +107,24 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .sidebar-footer-card .sidebar-link { display: flex; min-height: 36px; align-items: center; gap: 8px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #454540; font-size: 12.5px; font-weight: 520; cursor: pointer; transition: all 120ms ease; }
 .sidebar-footer-card .sidebar-link:hover { background: #f4f4ee; color: #181816; }
 .sidebar-footer-card .sidebar-link svg { width: 15px; height: 15px; }
+.sidebar-runtime-state { display: flex; align-items: center; gap: 7px; padding: 4px 10px 6px; border-bottom: 1px solid #ecece5; margin-bottom: 2px; font-size: 11px; font-weight: 550; color: #67675f; }
+.state-dot { width: 8px; height: 8px; border-radius: 50%; background: #a8a89f; flex: 0 0 auto; }
+.state-dot[data-state="ready"] { background: var(--success); }
+.state-dot[data-state="starting"] { background: var(--focus); animation: status-breathe 1.6s ease-in-out infinite; }
+.state-dot[data-state="error"] { background: var(--danger); }
 
-.workspace { min-width: 0; height: 100%; overflow: hidden; background: var(--canvas); }
-.workspace-view { display: none; height: 100%; }
+.workspace { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; background: var(--canvas); }
+.workspace-view { display: none; flex: 1; min-height: 0; }
 .workspace-view.is-active { display: block; view-transition-name: workspace-stage; }
+.live-task-banner { display: flex; flex: 0 0 auto; min-height: 46px; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid var(--line-strong); background: var(--attention-soft); color: var(--ink); }
+.live-task-banner[hidden] { display: none; }
+.live-task-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--attention); }
+.live-task-copy { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
+.live-task-actions { display: flex; flex: 0 0 auto; gap: 7px; }
+.live-task-actions button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--paper); color: var(--ink); font-size: 11px; font-weight: 600; cursor: pointer; }
+.live-task-actions button:hover { background: var(--surface); }
+.live-task-actions #stop-live-task { border-color: #e2b3b0; color: var(--danger); }
+.live-task-actions #stop-live-task:disabled { opacity: .55; cursor: wait; }
 .session-header { display: flex; height: var(--header-height); align-items: center; justify-content: space-between; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); background: rgba(251, 251, 250, .96); }
 .session-title { display: flex; min-width: 0; align-items: baseline; gap: 9px; }
 .session-title strong { max-width: min(48vw, 600px); overflow: hidden; font-size: 14px; font-weight: 620; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
@@ -187,7 +201,7 @@ body.execution-closed .execution-panel { opacity: 0; pointer-events: none; trans
 .plan-card-steps { margin: 0 0 10px; padding: 0; list-style: none; display: grid; gap: 8px; }
 .plan-card-step-item { display: flex; align-items: flex-start; gap: 10px; font-size: 12.5px; line-height: 1.45; color: #2f2f2b; }
 .plan-card-step-num { display: grid; width: 19px; height: 19px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: #e4e4dd; color: #42423c; font-size: 10px; font-weight: 650; margin-top: 1px; }
-.plan-card-output { margin-top: 10px; padding: 8px 10px; border-radius: 7px; background: #f2f2ec; font-size: 11.5px; line-height: 1.4; color: #40403a; border-left: 3px solid #8e8e84; }
+.plan-card-output { margin-top: 10px; padding: 9px 11px; border: 1px solid rgba(28, 28, 25, 0.08); border-radius: 9px; background: #f4f4f0; font-size: 11.5px; line-height: 1.4; color: #40403a; }
 .plan-card-output strong { color: #22221f; margin-right: 4px; }
 .plan-card-footer { display: flex; align-items: center; justify-content: flex-end; padding: 8px 14px; background: #f7f7f3; border-top: 1px solid #e7e7df; }
 .plan-card-execute { display: inline-flex; align-items: center; gap: 7px; padding: 0 14px; height: 32px; border: 0; border-radius: 7px; background: var(--ink); color: #ffffff; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.12); transition: all 120ms ease; }
@@ -261,7 +275,10 @@ body.execution-closed .execution-panel { opacity: 0; pointer-events: none; trans
 .operator-request p { margin: 2px 0 9px; color: #744324; font-size: 11px; }
 .operator-request form { display: flex; gap: 6px; }
 .operator-request input { min-width: 0; height: 36px; flex: 1; padding: 0 9px; border: 1px solid #ddb89f; border-radius: 7px; outline: 0; background: #fffaf6; }
-.operator-request button { border: 0; border-radius: 7px; background: var(--attention); color: #fff; cursor: pointer; }
+.operator-request button { border: 0; border-radius: 7px; background: var(--attention); color: #fff; cursor: pointer; min-height: 36px; padding: 0 12px; font-size: 12px; font-weight: 600; }
+.operator-approval-actions { display: flex; gap: 8px; }
+.operator-approval-actions .operator-approve-btn { background: var(--ink); color: #fff; }
+.operator-approval-actions .operator-deny-btn { background: var(--danger); color: #fff; }
 .screen-thumb { overflow: hidden; aspect-ratio: 16 / 9; border-radius: 8px; background: #252524; }
 .screen-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .activity-list { display: grid; margin: 0; padding: 0; list-style: none; }
@@ -284,7 +301,7 @@ body.execution-closed .execution-panel { opacity: 0; pointer-events: none; trans
 
 .utility-view { overflow-y: auto; background: var(--canvas); }
 .utility-view[data-workspace-view="skills"] {
-  height: 100%;
+  height: auto;
   overflow: hidden;
   display: none;
   flex-direction: column;

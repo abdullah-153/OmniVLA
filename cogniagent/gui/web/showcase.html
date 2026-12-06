@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbfbfa" />
+    <meta name="color-scheme" content="light" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';" />
+    <link rel="icon" href="./icons/omnivla-mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./app.css?v=19" />
+    <link rel="stylesheet" href="./components/omnivla-ui.css" />
+    <title>OmniVLA — Interactive UI Showcase (Zero Backend)</title>
+    <style>
+      .showcase-bar {
+        display: flex;
+        flex: 0 0 auto;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 14px;
+        background: #18181b;
+        color: #f4f4f5;
+        font-size: 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .showcase-bar-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .showcase-bar-tag {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(57, 116, 216, 0.25);
+        border: 1px solid rgba(110, 162, 248, 0.4);
+        color: #bfd7ff;
+        font-size: 10.5px;
+        font-weight: 650;
+      }
+      .showcase-bar-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .showcase-bar-btn {
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.07);
+        color: #f4f4f5;
+        font-size: 11px;
+        font-weight: 560;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+      .showcase-bar-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: rgba(255, 255, 255, 0.32);
+      }
+      .showcase-bar-btn.is-primary {
+        background: #3974d8;
+        border-color: #4f88e8;
+        color: #ffffff;
+      }
+      /* Simulated Dark Obsidian Gooey-Wave Floating Overlay */
+      .sim-overlay-dock {
+        position: fixed;
+        top: 50px;
+        left: 50%;
+        display: inline-flex;
+        align-items: flex-start;
+        z-index: 96;
+        max-width: calc(100vw - 32px);
+        transform: translate(-50%, -10px) scale(0.96);
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition: opacity 220ms ease, transform 340ms cubic-bezier(.16, 1, .3, 1), visibility 0s linear 220ms;
+        filter: drop-shadow(0 20px 44px rgba(0, 0, 0, 0.42)) drop-shadow(0 4px 14px rgba(96, 165, 250, 0.25));
+      }
+      .sim-overlay-dock.is-visible {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: translate(-50%, 0) scale(1);
+        transition: opacity 220ms ease, transform 340ms cubic-bezier(.16, 1, .3, 1), visibility 0s;
+      }
+      .sim-overlay-goo-svg {
+        position: absolute;
+        inset: -36px;
+        width: calc(100% + 72px);
+        height: calc(100% + 72px);
+        pointer-events: none;
+        z-index: 0;
+        overflow: visible;
+      }
+      .sim-overlay-capsule {
+        position: relative;
+        z-index: 1;
+        width: max-content;
+        min-width: 270px;
+        max-width: min(440px, calc(100vw - 32px));
+        border-radius: 22px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        color: #f4f4f6;
+        overflow: hidden;
+        transform-origin: center top;
+        transition:
+          width 340ms cubic-bezier(.16, 1, .3, 1),
+          border-radius 240ms cubic-bezier(.16, 1, .3, 1),
+          border-color 300ms ease;
+      }
+      .sim-overlay-capsule.is-expanded {
+        width: min(410px, calc(100vw - 32px));
+        border-radius: 18px;
+      }
+      .sim-overlay-dock.step-morph .sim-overlay-capsule {
+        border-color: transparent;
+        box-shadow: none;
+        animation: sim-whole-card-squash 540ms cubic-bezier(.22, 1, .36, 1);
+      }
+      .sim-overlay-dock.step-morph .sim-overlay-title,
+      .sim-overlay-dock.step-morph .sim-overlay-target {
+        animation: sim-step-text-reveal 360ms cubic-bezier(.16, 1, .3, 1);
+      }
+      @keyframes sim-whole-card-squash {
+        0% { transform: scaleX(0.91) scaleY(1.09); }
+        40% { transform: scaleX(1.035) scaleY(0.95); }
+        75% { transform: scaleX(0.992) scaleY(1.012); }
+        100% { transform: scaleX(1) scaleY(1); }
+      }
+      @keyframes sim-step-text-reveal {
+        0% { opacity: 0.18; filter: blur(4px); transform: translateY(7px); }
+        100% { opacity: 1; filter: none; transform: none; }
+      }
+      .sim-overlay-wave {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0;
+        background: linear-gradient(105deg, transparent 15%, rgba(96, 165, 250, 0.32) 48%, rgba(255, 255, 255, 0.2) 55%, transparent 84%);
+        transform: translateX(-110%);
+      }
+      .sim-overlay-dock.phase-shift .sim-overlay-wave,
+      .sim-overlay-dock.step-morph .sim-overlay-wave {
+        animation: sim-wave-glide 760ms cubic-bezier(.22, 1, .36, 1) forwards;
+      }
+      @keyframes sim-wave-glide {
+        0% { opacity: 0.95; transform: translateX(-105%); }
+        70% { opacity: 0.8; }
+        100% { opacity: 0; transform: translateX(115%); }
+      }
+      .sim-overlay-header {
+        position: relative;
+        z-index: 2;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px;
+        min-height: 44px;
+        padding: 4px 6px;
+      }
+      .sim-overlay-inline-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding-left: 4px;
+      }
+      .sim-overlay-head {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr) auto 14px;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        min-height: 36px;
+        padding: 0 7px;
+        border-radius: 16px;
+        cursor: grab;
+        transition: background-color 140ms ease;
+      }
+      .sim-overlay-head:hover {
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .sim-overlay-orb-bg {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.08);
+        display: grid;
+        place-items: center;
+      }
+      .sim-overlay-title {
+        font-size: 12.5px;
+        font-weight: 590;
+        color: #f5f5f7;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sim-overlay-clock {
+        font-size: 11px;
+        color: #9b9ca6;
+        font-variant-numeric: tabular-nums;
+      }
+      .sim-overlay-chevron {
+        width: 14px;
+        height: 14px;
+        stroke: #9b9ca6;
+        transition: transform 160ms ease;
+      }
+      .sim-overlay-capsule.is-expanded .sim-overlay-chevron {
+        transform: rotate(180deg);
+      }
+      .sim-overlay-drawer {
+        display: grid;
+        grid-template-rows: 0fr;
+        border-top: 1px solid transparent;
+        opacity: 0;
+        transition: grid-template-rows 220ms cubic-bezier(.16, 1, .3, 1), opacity 150ms ease;
+      }
+      .sim-overlay-capsule.is-expanded .sim-overlay-drawer {
+        grid-template-rows: 1fr;
+        border-top-color: rgba(255, 255, 255, 0.1);
+        opacity: 1;
+      }
+      .sim-overlay-drawer-inner {
+        min-height: 0;
+        overflow: hidden;
+        padding: 0 12px;
+        display: grid;
+        gap: 8px;
+      }
+      .sim-overlay-capsule.is-expanded .sim-overlay-drawer-inner {
+        padding: 10px 12px 12px;
+      }
+      .sim-overlay-trace {
+        margin: 0;
+        padding: 8px 10px;
+        list-style: none;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.05);
+        display: grid;
+        gap: 5px;
+        font-size: 11.5px;
+        color: #b4b4bd;
+      }
+      .sim-overlay-trace li {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .sim-overlay-trace li::before {
+        content: "";
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #60a5fa;
+      }
+      .sim-overlay-dock.is-dragging {
+        transition: none;
+        cursor: grabbing;
+      }
+      .sim-overlay-head { cursor: grab; }
+      .sim-overlay-dock.is-dragging .sim-overlay-head { cursor: grabbing; }
+      .sim-overlay-target {
+        display: inline-flex;
+        align-items: center;
+        justify-self: start;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: rgba(96, 165, 250, 0.14);
+        border: 1px solid rgba(96, 165, 250, 0.28);
+        color: #bfdbfe;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px;
+      }
+      .sim-overlay-steer {
+        display: flex;
+        gap: 6px;
+      }
+      .sim-overlay-steer input {
+        flex: 1;
+        min-width: 0;
+        height: 29px;
+        padding: 0 9px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.06);
+        color: #f4f4f6;
+        font-size: 11.5px;
+      }
+      .sim-overlay-steer button {
+        height: 29px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .sim-sat-btn {
+        display: grid;
+        width: 26px;
+        height: 26px;
+        place-items: center;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: #d4d4dc;
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+      }
+      .sim-sat-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        transform: scale(1.06);
+      }
+      .sim-sat-btn.is-stop {
+        color: #fca5a5;
+      }
+      .sim-sat-btn.is-stop:hover {
+        background: rgba(248, 113, 113, 0.2);
+        color: #fecaca;
+      }
+      .sim-sat-btn svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+      }
+    </style>
+  </head>
+  <body class="execution-closed">
+    <svg class="icon-sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8zM7 12h14" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 3h6l1 4H8zM7 7l1 14h8l1-14M10 11v6M14 11v6" /></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" /><circle cx="12" cy="12" r="3" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19 13.5v-3l-2.3-.8-.6-1.4 1-2.2L15 4l-2.2 1h-1.6L9 4 6.9 6.1l1 2.2-.6 1.4-2.3.8v3l2.3.8.6 1.4-1 2.2L9 20l2.2-1h1.6l2.2 1 2.1-2.1-1-2.2.6-1.4z" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4zM12 9v5M12 17.5v.1" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6" /></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
+      <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.2 8.4A7 7 0 0 1 18.8 10M17.8 15.6A7 7 0 0 1 5.2 14" /></symbol>
+      <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M6 16h12" /></symbol>
+      <symbol id="i-maximize" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" /></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7.1 5.8a8 8 0 1 0 9.8 0" /></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8" /></symbol>
+    </svg>
+
+    <!-- Zero-Backend Tour Bar -->
+    <div class="showcase-bar" role="region" aria-label="Interactive showcase controls">
+      <div class="showcase-bar-left">
+        <span class="showcase-bar-tag">Standalone Simulator</span>
+        <span>Interact freely or launch a state:</span>
+      </div>
+      <div class="showcase-bar-actions">
+        <button class="showcase-bar-btn" id="demo-empty-hero" type="button">Empty Hero</button>
+        <button class="showcase-bar-btn is-primary" id="demo-full-run" type="button">Plan → Gooey Overlay → HITL</button>
+        <button class="showcase-bar-btn" id="demo-overlay-only" type="button">Toggle Gooey Overlay</button>
+        <button class="showcase-bar-btn" id="demo-next-step" type="button">Next Gooey Step</button>
+        <button class="showcase-bar-btn" id="demo-rich-reply" type="button">Code &amp; Table Reply</button>
+        <button class="showcase-bar-btn" id="demo-settings" type="button">Settings</button>
+      </div>
+    </div>
+
+    <header class="titlebar" aria-label="Application controls">
+      <div class="titlebar-drag"><span class="titlebar-mark" aria-hidden="true"><i></i><i></i></span><strong>OmniVLA</strong></div>
+      <div class="titlebar-actions">
+        <button class="quit-app" id="quit-app" type="button" title="Reset simulator"><svg><use href="#i-retry" /></svg><span>Reset Demo</span></button>
+      </div>
+    </header>
+
+    <!-- Floating Simulated Dark Obsidian Gooey-Wave Overlay -->
+    <aside class="sim-overlay-dock" id="sim-overlay-beacon" hidden aria-label="Simulated floating overlay">
+      <svg class="sim-overlay-goo-svg" id="sim-overlay-goo-svg" aria-hidden="true">
+        <defs>
+          <filter id="sim-overlay-goo" x="-25%" y="-35%" width="150%" height="170%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur" />
+            <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11" result="goo" />
+            <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+          </filter>
+        </defs>
+        <g filter="url(#sim-overlay-goo)">
+          <rect id="sim-goo-trail" x="36" y="36" width="320" height="44" rx="22" fill="#131418" />
+          <rect id="sim-goo-main" x="36" y="36" width="320" height="44" rx="22" fill="#131418" />
+        </g>
+      </svg>
+      <div class="sim-overlay-capsule" id="sim-overlay-capsule">
+        <div class="sim-overlay-wave" aria-hidden="true"></div>
+        <div class="sim-overlay-header">
+          <div class="sim-overlay-head" id="sim-overlay-toggle" role="button" tabindex="0" aria-expanded="false">
+            <span class="sim-overlay-orb-bg" id="sim-overlay-orb" aria-hidden="true"></span>
+            <span class="sim-overlay-title" id="sim-overlay-title">Executing desktop action</span>
+            <span class="sim-overlay-clock" id="sim-overlay-clock">0s</span>
+            <svg class="sim-overlay-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          </div>
+          <div class="sim-overlay-inline-controls" aria-label="Quick overlay controls">
+            <button class="sim-sat-btn" id="sim-overlay-pause" type="button" title="Pause or Resume"><svg viewBox="0 0 16 16"><path d="M5.5 4v8M10.5 4v8" /></svg></button>
+            <button class="sim-sat-btn is-stop" id="sim-overlay-stop" type="button" title="Stop task"><svg viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.4" fill="currentColor" stroke="none" /></svg></button>
+          </div>
+        </div>
+        <div class="sim-overlay-drawer">
+          <div class="sim-overlay-drawer-inner">
+            <span class="sim-overlay-target" id="sim-overlay-target">click · Send report</span>
+            <ol class="sim-overlay-trace" id="sim-overlay-trace"></ol>
+            <form class="sim-overlay-steer" id="sim-overlay-steer-form">
+              <input id="sim-overlay-steer-input" maxlength="200" placeholder="Steer action or add guidance..." autocomplete="off" />
+              <button type="submit">Steer</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="app" id="app">
+      <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
+      <aside class="sidebar" id="sidebar" aria-label="Conversations">
+        <div class="sidebar-top-bar">
+          <button class="new-chat" id="new-chat" type="button">
+            <svg><use href="#i-plus" /></svg>
+            <span>New chat</span>
+            <kbd>Ctrl N</kbd>
+          </button>
+          <button class="icon-button mobile-only" id="close-sidebar" type="button" aria-label="Close sidebar"><svg><use href="#i-close" /></svg></button>
+        </div>
+
+        <label class="chat-search"><svg><use href="#i-search" /></svg><span class="sr-only">Search chats</span><input id="chat-search" type="search" placeholder="Search chats..." autocomplete="off" /></label>
+
+        <div class="chat-list-wrapper">
+          <div class="chat-section-label">Recent Chats</div>
+          <nav class="chat-list" id="chat-list" aria-label="Chat history"></nav>
+        </div>
+
+        <div class="sidebar-footer-card">
+          <div class="sidebar-runtime-state" title="Simulated runtime state">
+            <span class="state-dot" id="local-state-dot" data-state="ready"></span>
+            <span id="local-state-label">Ready</span>
+          </div>
+          <button class="sidebar-link" id="open-skills" type="button"><svg><use href="#i-spark" /></svg><span>Skills Studio</span></button>
+          <button class="sidebar-link" id="open-settings" type="button"><svg><use href="#i-settings" /></svg><span>Settings &amp; Memory</span></button>
+        </div>
+      </aside>
+
+      <div class="workspace" id="workspace">
+        <div class="live-task-banner" id="live-task-banner" role="status" aria-live="polite" hidden>
+          <span class="live-task-orb" id="live-task-orb" aria-hidden="true"><span class="live-task-dot"></span></span>
+          <span class="live-task-copy" id="live-task-copy"></span>
+          <div class="live-task-actions">
+            <button id="view-live-task" type="button">View chat</button>
+            <button id="stop-live-task" type="button">Stop</button>
+          </div>
+        </div>
+
+        <section class="workspace-view is-active" data-workspace-view="chat">
+          <header class="session-header">
+            <button class="icon-button mobile-only" id="open-sidebar" type="button" aria-label="Open sidebar"><svg><use href="#i-menu" /></svg></button>
+            <button class="icon-button desktop-only" id="toggle-sidebar" type="button" title="Toggle sidebar (Ctrl B)" aria-label="Toggle sidebar" aria-expanded="true"><svg><use href="#i-sidebar" /></svg></button>
+            <div class="session-title"><strong id="session-title">New chat</strong><span id="session-status">Ready</span></div>
+            <div class="session-actions">
+              <button class="icon-button" id="retry-chat" type="button" title="Replay last task" aria-label="Replay last task"><svg><use href="#i-retry" /></svg></button>
+              <button class="panel-button" id="toggle-execution" type="button" aria-label="Execution details"><svg><use href="#i-panel" /></svg><span>Execution</span></button>
+            </div>
+          </header>
+
+          <div class="session-layout">
+            <section class="chat-pane" aria-label="Chat">
+              <div class="chat-scroll" id="chat-scroll">
+                <div class="chat-content">
+                  <section class="chat-empty" id="chat-empty">
+                    <div class="chat-empty-hero" id="chat-empty-hero" aria-hidden="true"></div>
+                    <div class="chat-empty-badge">
+                      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6v6l4 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                      <span>Desktop Intelligence</span>
+                    </div>
+                    <h1>What would you like to do?</h1>
+                    <p>Type any request below, use <code>@</code> for a skill, or click a starter card to experience OmniVLA's simulated planning, execution, screen reveal, and approval loop.</p>
+                    <div class="empty-card-grid" aria-label="Quick actions">
+                      <button type="button" class="empty-card" data-suggestion="Check my unread emails and prepare a summary report">
+                        <div class="empty-card-icon"><svg><use href="#i-chat" /></svg></div>
+                        <div class="empty-card-content">
+                          <strong>Check unread emails</strong>
+                          <span>Plans Inbox check + triggers HITL review</span>
+                        </div>
+                      </button>
+                      <button type="button" class="empty-card" data-suggestion="Inspect workspace metrics and format a summary table">
+                        <div class="empty-card-icon"><svg><use href="#i-file" /></svg></div>
+                        <div class="empty-card-content">
+                          <strong>Audit workspace files</strong>
+                          <span>Generates code snippet &amp; structured table</span>
+                        </div>
+                      </button>
+                      <button type="button" class="empty-card" data-suggestion="Open the browser and research UI automation benchmarks">
+                        <div class="empty-card-icon"><svg><use href="#i-search" /></svg></div>
+                        <div class="empty-card-content">
+                          <strong>Research in browser</strong>
+                          <span>Simulates search ThinkingOrb + receipts</span>
+                        </div>
+                      </button>
+                      <button type="button" class="empty-card" data-suggestion="@daily_briefing Compile today's desktop briefing note">
+                        <div class="empty-card-icon"><svg><use href="#i-terminal" /></svg></div>
+                        <div class="empty-card-content">
+                          <strong>Run @daily_briefing skill</strong>
+                          <span>Uses simulated procedural skill workflow</span>
+                        </div>
+                      </button>
+                    </div>
+                  </section>
+                  <div class="conversation" id="conversation" aria-live="polite"></div>
+                </div>
+              </div>
+
+              <div class="composer-wrap">
+                <div class="skill-autocomplete" id="skill-autocomplete" hidden></div>
+                <div class="composer-beam-shell" id="composer-beam">
+                  <form class="composer" id="composer-form">
+                    <label class="sr-only" for="composer-input">Message</label>
+                    <textarea id="composer-input" rows="1" maxlength="8000" placeholder="Type any desktop request (or type @ to insert a skill)..."></textarea>
+                    <div class="composer-footer">
+                      <button class="composer-skill-chip" id="composer-skill-chip" type="button" title="Browse @skills"><svg><use href="#i-spark" /></svg><span>Skills</span></button>
+                      <span class="composer-hint" id="composer-hint">Enter to send · @ for skills</span>
+                      <button class="danger-button" id="stop-planning" type="button" hidden>Stop planning</button>
+                      <button class="send-button" id="send-message" type="submit" aria-label="Send message" disabled><svg><use href="#i-send" /></svg></button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </section>
+
+            <aside class="execution-panel" id="execution-panel" aria-label="Execution details">
+              <header class="panel-header"><div><strong>Execution</strong><span id="execution-subtitle">Nothing to run</span></div><button class="icon-button panel-close" id="close-execution" type="button" aria-label="Close execution panel"><svg><use href="#i-close" /></svg></button></header>
+              <div class="execution-scroll">
+                <section class="execution-summary" id="execution-summary"></section>
+                <section class="approval" id="approval" hidden>
+                  <div class="section-heading"><h2>Plan</h2><span id="risk-badge">Ready</span></div>
+                  <div class="plan-copy" id="plan-copy"></div>
+                  <label class="risk-ack" id="risk-ack-wrap" hidden><input id="risk-ack" type="checkbox" /><span><strong>Review required</strong><small id="risk-copy"></small></span></label>
+                  <button class="run-button" id="run-plan" type="button"><svg><use href="#i-play" /></svg><span>Run</span></button>
+                </section>
+                <section class="operator-request" id="operator-request" hidden>
+                  <svg><use href="#i-alert" /></svg><div><strong>Input needed</strong><p id="operator-question"></p><div class="operator-approval-actions" id="operator-approval-actions"><button class="operator-approve-btn" id="operator-approve" type="button">Approve</button><button class="operator-deny-btn" id="operator-deny" type="button">Deny</button></div></div>
+                </section>
+                <section class="screen-evidence" id="screen-evidence" hidden><div class="section-heading"><h2>Latest screen</h2><span class="screen-stamp" id="screen-stamp"></span><span id="screen-step"></span></div><div class="screen-thumb"><img id="latest-screen" alt="Simulated captured screen frame" /><canvas class="screen-reveal-canvas" id="screen-reveal-canvas" hidden aria-hidden="true"></canvas></div></section>
+                <section class="activity-section"><div class="section-heading"><h2>Activity</h2><span id="activity-count">0 actions</span></div><ol class="activity-list" id="activity-list"></ol><p class="panel-empty" id="activity-empty">Actions will appear here after the task starts.</p></section>
+              </div>
+              <footer class="execution-controls" id="execution-controls" hidden><button id="pause-run" type="button"><svg><use href="#i-pause" /></svg><span>Pause</span></button><button class="stop-button" id="stop-run" type="button"><svg><use href="#i-stop" /></svg><span>Stop</span></button></footer>
+            </aside>
+          </div>
+        </section>
+
+        <!-- Skills Studio Workspace -->
+        <section class="workspace-view utility-view" data-workspace-view="skills" aria-labelledby="skills-title">
+          <header class="utility-header">
+            <div>
+              <button class="icon-button back-to-chat" type="button" aria-label="Back to chat"><svg><use href="#i-back" /></svg></button>
+              <h1 id="skills-title">Skills &amp; Studio</h1>
+            </div>
+            <button class="secondary-button" id="new-skill" type="button"><svg><use href="#i-plus" /></svg><span>New skill</span></button>
+          </header>
+          <div class="utility-tabs" role="tablist" aria-label="Skill tools">
+            <button class="is-active" data-skill-tab="library" type="button">Library</button>
+            <button data-skill-tab="teach" type="button">Studio</button>
+            <button data-skill-tab="editor" type="button">Markdown</button>
+          </div>
+
+          <div class="skill-view is-active" data-skill-view="library">
+            <div class="library-header-bar">
+              <label class="utility-search"><svg><use href="#i-search" /></svg><span class="sr-only">Search skills</span><input id="skill-search" type="search" placeholder="Search skills by title, trigger, or tag..." /></label>
+              <div class="library-filter-chips" id="library-filters" role="group" aria-label="Filter skills by domain">
+                <button class="filter-chip is-active" data-filter="all" type="button">All</button>
+                <button class="filter-chip" data-filter="productivity" type="button">Productivity</button>
+                <button class="filter-chip" data-filter="browser" type="button">Browser</button>
+                <button class="filter-chip" data-filter="desktop" type="button">Desktop</button>
+                <button class="filter-chip" data-filter="system" type="button">System</button>
+              </div>
+              <span class="skill-count-badge" id="skill-count-badge">0 skills</span>
+            </div>
+            <div class="skill-list-scroll-wrap"><div class="skill-list" id="skill-list"></div></div>
+          </div>
+
+          <div class="skill-view" data-skill-view="editor">
+            <div class="skill-editor-layout">
+              <aside class="editor-sidebar" aria-label="Editor Tools &amp; Snippets">
+                <section class="import-zone" id="import-zone">
+                  <svg><use href="#i-file" /></svg><h2>Import Skill</h2><p>Simulated <code>.md</code> workspace editor.</p>
+                </section>
+                <section class="snippets-section">
+                  <div class="snippets-header"><h3>Quick Snippets</h3><small>Procedural templates</small></div>
+                  <div class="snippets-grid">
+                    <button class="snippet-btn" id="insert-frontmatter-snippet" type="button"><strong>+ Frontmatter</strong><small>Metadata &amp; triggers</small></button>
+                    <button class="snippet-btn" id="insert-step-snippet" type="button"><strong>+ Action Step</strong><small>Vision &amp; input cue</small></button>
+                    <button class="snippet-btn" id="insert-recovery-snippet" type="button"><strong>+ Recovery Rule</strong><small>Failure heuristic</small></button>
+                  </div>
+                </section>
+              </aside>
+              <form class="skill-editor" id="skill-editor">
+                <div class="skill-editor-header"><div class="editor-title-wrap"><h2 id="skill-editor-title">Skill Editor</h2><span class="editor-state" id="skill-save-state"></span></div></div>
+                <div class="editor-textarea-wrap"><label for="skill-markdown" class="sr-only">Markdown Editor</label><textarea id="skill-markdown" spellcheck="false"></textarea></div>
+                <details id="skill-history" class="skill-history" open>
+                  <summary>Version results and history</summary>
+                  <div class="skill-outcome-comparison">
+                    <div class="skill-outcome"><strong>Current saved version</strong><span>3 completed / 3 runs · Visual</span></div>
+                    <div class="skill-outcome"><strong>Previous version (v1)</strong><span>1 completed / 2 runs · Needs review</span></div>
+                  </div>
+                </details>
+                <div class="editor-actions"><span class="editor-actions-spacer"></span><button class="primary-button" type="submit">Save skill</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="skill-view" data-skill-view="teach">
+            <div class="intel-studio-layout">
+              <section class="intel-creator-panel">
+                <div class="intel-panel-header">
+                  <div><h2>Intelligent Skill Creator</h2><p>Synthesize reusable procedural skills grounded to desktop visuals.</p></div>
+                  <span class="intel-badge">Vision Grounded</span>
+                </div>
+                <form class="intel-form" id="intel-skill-form">
+                  <div class="form-group"><label class="field" for="intel-goal"><span>Workflow Goal <strong class="req-star">*</strong></span><input id="intel-goal" value="Summarize unread inbox messages and flag urgent approvals" required /></label></div>
+                  <div class="intel-form-grid">
+                    <div class="form-group"><label class="field" for="intel-domain"><span>Domain</span><div class="select-wrap"><select id="intel-domain"><option value="productivity" selected>Productivity &amp; Email</option><option value="browser">Browser &amp; Web</option><option value="desktop">Desktop Application</option><option value="system">System &amp; Settings</option></select><svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg></div></label></div>
+                    <div class="form-group"><label class="field" for="intel-name"><span>Skill Identifier</span><input id="intel-name" value="triage_unread_inbox" /></label></div>
+                  </div>
+                  <div class="form-group">
+                    <label class="intel-grounding-card">
+                      <div class="intel-grounding-info"><span class="intel-grounding-title"><svg class="intel-icon"><use href="#i-spark" /></svg><strong>Anchor with Active Desktop Screen</strong></span><small>Scans window layout to anchor controls &amp; visual landmarks.</small></div>
+                      <input id="intel-screen" type="checkbox" checked />
+                    </label>
+                  </div>
+                  <div class="intel-form-footer">
+                    <button class="primary-button intel-generate-button" id="generate-intel-skill" type="submit"><svg><use href="#i-spark" /></svg><span>Synthesize Intelligent Skill</span></button>
+                    <div class="intel-spinner" id="intel-spinner" hidden><span class="thinking-orb-slot" id="intel-spinner-orb" aria-hidden="true"></span><strong id="intel-spinner-text">Grounding landmarks &amp; synthesizing…</strong></div>
+                  </div>
+                </form>
+              </section>
+
+              <section class="intel-result-panel" aria-label="Generated Skill Preview">
+                <div class="intel-result-wave-stage" id="intel-result-wave-stage">
+                  <div class="intel-preview-placeholder" id="intel-preview-placeholder">
+                    <svg><use href="#i-spark" /></svg>
+                    <strong>Ready to Synthesize</strong>
+                    <p>Click "Synthesize Intelligent Skill" on the left to watch ThinkingOrb synthesize a skill and reveal it with DistortionWave.</p>
+                  </div>
+                  <div class="intel-preview-card" id="intel-preview-card" hidden>
+                    <div class="intel-preview-header">
+                      <div class="intel-preview-title-wrap">
+                        <h3 id="preview-skill-title">Triage Unread Inbox</h3>
+                        <div class="intel-preview-badges">
+                          <span class="intel-pill intel-pill-slug" id="preview-skill-slug">@triage_unread_inbox</span>
+                          <span class="intel-pill intel-pill-domain" id="preview-skill-domain">productivity</span>
+                          <span class="intel-pill intel-pill-vla">Vision Grounded</span>
+                        </div>
+                      </div>
+                      <div class="intel-preview-actions">
+                        <button class="primary-button" id="use-intel-in-chat" type="button"><svg><use href="#i-chat" /></svg><span>Use in Chat (@)</span></button>
+                      </div>
+                    </div>
+                    <p class="preview-skill-desc" id="preview-skill-desc">Opens mail client, filters unread threads, extracts action items, and pauses for HITL before sending replies.</p>
+                    <div class="intel-preview-scroll-content">
+                      <div class="preview-block"><strong>Natural Trigger Phrases</strong><div class="preview-chips" id="preview-triggers"><span class="intel-chip intel-chip-trigger">triage unread emails</span><span class="intel-chip intel-chip-trigger">summarize inbox</span></div></div>
+                      <div class="preview-block"><strong>Dynamic Parameters</strong><div class="preview-chips" id="preview-parameters"><span class="intel-chip intel-chip-param">mailbox: "Inbox"</span><span class="intel-chip intel-chip-param">limit: 10</span></div></div>
+                      <div class="preview-block"><strong>Procedural Strategy &amp; Visual Grounding</strong><div class="preview-strategy-content"><pre class="intel-strategy-text" id="preview-strategy">1. Locate Mail window or open browser inbox.&#10;2. Filter view to `is:unread` and extract top subjects.&#10;3. Pause for operator approval before drafting outbound mail.</pre></div></div>
+                    </div>
+                    <div class="intel-preview-bottom"><span class="badge-safe">Saved to Simulated Library</span><button class="secondary-button" id="intel-open-lib" type="button">View in Library</button></div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- Settings & Memory Bento View -->
+        <section class="workspace-view utility-view" data-workspace-view="settings" aria-labelledby="settings-title">
+          <header class="utility-header"><div><button class="icon-button back-to-chat" type="button" aria-label="Back to chat"><svg><use href="#i-back" /></svg></button><h1 id="settings-title">Settings &amp; Memory</h1></div></header>
+          <form class="settings-form" id="settings-form">
+            <section class="settings-section"><div><h2>Execution Safety</h2><p>Control whether OmniVLA prepares a plan first or starts right away.</p></div><div class="settings-fields"><label class="select-field"><span>Before a task starts</span><div class="select-wrap"><select id="safety-mode"><option value="supervised" selected>Review the plan</option><option value="autonomous">Start immediately</option></select><svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg></div></label><label class="toggle-row"><span><strong>Require plan approval</strong><small>Review every plan before the first computer action.</small></span><input id="require-plan-approval" type="checkbox" checked /></label></div></section>
+            <section class="settings-section"><div><h2>Personal Agent Memory</h2><p>Lifetime preferences &amp; rules automatically supplied to planning.</p></div><div class="settings-fields"><label class="select-field"><span>Default web browser</span><input id="pref-browser" type="text" value="Microsoft Edge" /></label><div class="profile-facts-section"><span class="profile-facts-label">Learned Facts &amp; Rules</span><ul class="profile-facts-list" id="profile-facts-list"></ul><div class="add-fact-row"><input id="new-fact-input" type="text" placeholder="Add a simulated rule..." /><button class="secondary-button" id="add-fact-btn" type="button">Add rule</button></div></div></div></section>
+            <section class="settings-section"><div><h2>Privacy &amp; Provenance</h2><p>Inspect grounded sources stored in local memory.</p></div><div class="settings-fields"><label class="toggle-row"><span><strong>Personal learning</strong><small>Remember explicit preferences across chats.</small></span><input id="personal-learning" type="checkbox" checked /></label><details open><summary>Memory sources (3 grounded items)</summary><ul><li>Reports belong in D:/Research — stated by operator</li><li>Prefer Edge for documentation lookups — observed preference</li><li>Confirm before sending external emails — safety rule</li></ul></details></div></section>
+          </form>
+        </section>
+      </div>
+    </div>
+
+    <!-- Pending HITL Intervention Card -->
+    <section class="intervention-card" id="intervention-card" hidden aria-labelledby="intervention-title">
+      <div class="intervention-beam-shell" id="intervention-beam">
+        <div class="intervention-surface">
+          <h2 id="intervention-title">Review this action</h2>
+          <p id="intervention-question"></p>
+          <div class="intervention-actions">
+            <button class="primary-button" id="intervention-approve" type="button">Approve</button>
+            <button class="danger-button" id="intervention-deny" type="button">Deny</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="toast-region" id="toast-region" aria-live="polite"></div>
+    <script src="./components/libraries-dev.js" defer></script>
+    <script src="./components/omnivla-ui.js" defer></script>
+    <script src="./showcase.js" defer></script>
+  </body>
+</html>

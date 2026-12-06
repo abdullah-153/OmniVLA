@@ -6,7 +6,9 @@ import argparse
 import json
 import math
 from collections import defaultdict
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from typing import Any
 
 
@@ -74,14 +76,25 @@ def evaluate_database(database: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def load_database(path: Path) -> dict[str, Any]:
+    if path.suffix.lower() in {".sqlite3", ".sqlite", ".db"}:
+        with closing(sqlite3.connect(path)) as connection:
+            row = connection.execute("SELECT payload FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+            if not row:
+                raise ValueError("Database contains no snapshots")
+            return json.loads(row[0])
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def main() -> int:
+    default_input = Path("chats_db.sqlite3") if Path("chats_db.sqlite3").is_file() else Path("chats_db.json")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=Path("chats_db.json"), help="OmniVLA run database")
+    parser.add_argument("--input", type=Path, default=default_input, help="OmniVLA run database (.sqlite3 or .json)")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args()
     try:
-        database = json.loads(args.input.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        database = load_database(args.input)
+    except (OSError, ValueError, sqlite3.Error, json.JSONDecodeError) as error:
         parser.error(f"unable to read {args.input}: {error}")
     report = evaluate_database(database)
     if args.json:
