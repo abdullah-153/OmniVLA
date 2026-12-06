@@ -55,6 +55,7 @@ from cogniagent.gui.control_plane import (
     validate_observation_goal,
     validate_observed_action,
 )
+from cogniagent.gui.secret_store import get_provider_key, set_provider_key
 from cogniagent.gui.web_assets import get_asset
 
 
@@ -1550,17 +1551,37 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             current = dict(gui_app.agent_status.get("settings", {}))
         settings, runtime_api_key, runtime_planner_api_key = validate_provider_settings(payload, current)
 
+        if runtime_api_key:
+            set_provider_key("executor", settings["model_type"], runtime_api_key)
+            resolved_exec_ram = runtime_api_key
+        elif runtime_api_key is None:
+            resolved_exec_ram = get_provider_key("executor", settings["model_type"]) or (
+                str(current.get("api_key", "") or "") if settings["model_type"] == current.get("model_type") else ""
+            )
+        else:
+            set_provider_key("executor", settings["model_type"], "")
+            resolved_exec_ram = ""
+
+        if runtime_planner_api_key:
+            set_provider_key("planner", settings["planner_model_type"], runtime_planner_api_key)
+            resolved_plan_ram = runtime_planner_api_key
+        elif runtime_planner_api_key is None:
+            resolved_plan_ram = get_provider_key("planner", settings["planner_model_type"]) or (
+                str(current.get("planner_api_key", "") or "") if settings["planner_model_type"] == current.get("planner_model_type") else ""
+            )
+        else:
+            set_provider_key("planner", settings["planner_model_type"], "")
+            resolved_plan_ram = ""
+
         with db_lock:
             database = load_chats_db()
             database["settings"] = settings
-            _record_audit(database, "environment.saved", "Execution environment updated; provider keys were kept out of storage.")
+            _record_audit(database, "environment.saved", "Execution environment updated; provider keys stored outside chat storage.")
             save_chats_db(database)
         with gui_app.status_lock:
             gui_app.agent_status["settings"].update(settings)
-            if runtime_api_key is not None:
-                gui_app.agent_status["settings"]["api_key"] = runtime_api_key
-            if runtime_planner_api_key is not None:
-                gui_app.agent_status["settings"]["planner_api_key"] = runtime_planner_api_key
+            gui_app.agent_status["settings"]["api_key"] = resolved_exec_ram
+            gui_app.agent_status["settings"]["planner_api_key"] = resolved_plan_ram
         _sync_llm_runtime_config()
 
         self._json_response({"success": True, "settings": _public_settings()})
@@ -1592,12 +1613,21 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 return
 
         if is_planner:
-            candidate_exec = runtime_api_key if runtime_api_key else current_exec_key
-            candidate_planner = runtime_planner_api_key if runtime_planner_api_key else current_planner_key
+            candidate_exec = runtime_api_key if runtime_api_key else (
+                get_provider_key("executor", settings["model_type"])
+                or (current_exec_key if settings["model_type"] == current.get("model_type") else "")
+            )
+            candidate_planner = runtime_planner_api_key if runtime_planner_api_key else (
+                get_provider_key("planner", model_type)
+                or (current_planner_key if model_type == current.get("planner_model_type") else "")
+            )
             resolved_key, key_source = _resolve_planner_key(settings, candidate_planner, candidate_exec)
             base_url_override = settings.get("planner_cloud_base_url", "")
         else:
-            candidate_key = runtime_api_key if runtime_api_key else current_exec_key
+            candidate_key = runtime_api_key if runtime_api_key else (
+                get_provider_key("executor", model_type)
+                or (current_exec_key if model_type == current.get("model_type") else "")
+            )
             resolved_key, key_source = resolve_provider_api_key(model_type, candidate_key)
             base_url_override = settings.get("cloud_base_url", "")
 

@@ -334,6 +334,24 @@ class TestCloudProviders(unittest.TestCase):
         msg_401 = server_manager._format_planner_http_error(resp_401, is_cloud=True)
         self.assertIn("authentication failed", msg_401)
 
+    def test_secret_store_roundtrip_and_startup_sync(self):
+        import tempfile
+        from cogniagent.gui import secret_store
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vault = os.path.join(tmpdir, "keys.dat")
+            with patch.dict(os.environ, {"OMNIVLA_SECRET_STORE": vault}, clear=False):
+                secret_store.set_provider_key("executor", "holo_cloud", "hai_saved_secret")
+                secret_store.set_provider_key("planner", "openai", "gsk_saved_secret")
+                self.assertEqual(secret_store.get_provider_key("executor", "holo_cloud"), "hai_saved_secret")
+                self.assertEqual(secret_store.get_provider_key("planner", "openai"), "gsk_saved_secret")
+                raw_vault = open(vault, "r", encoding="utf-8").read()
+                if sys.platform == "win32":
+                    self.assertNotIn("hai_saved_secret", raw_vault)
+                    self.assertNotIn("gsk_saved_secret", raw_vault)
+                secret_store.set_provider_key("executor", "holo_cloud", "")
+                self.assertEqual(secret_store.get_provider_key("executor", "holo_cloud"), "")
+
     def test_provider_specs_include_holo_and_huggingface(self):
         self.assertIn("huggingface", PROVIDER_SPECS)
         self.assertIn("holo_cloud", PROVIDER_SPECS)

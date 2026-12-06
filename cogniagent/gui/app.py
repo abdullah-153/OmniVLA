@@ -931,6 +931,7 @@ class OmniVLA_GUI:
 
 def sync_chats_on_startup():
     db_path = "chats_db.json"
+    from cogniagent.gui.secret_store import get_provider_key
     from cogniagent.gui.server import _sync_llm_runtime_config, db_lock, load_chats_db
     with db_lock:
         try:
@@ -946,6 +947,15 @@ def sync_chats_on_startup():
                 logging.info(f"Loaded active settings from {db_path} on startup.")
         except Exception as e:
             logging.error(f"Failed to sync chats on startup: {e}")
+    with status_lock:
+        exec_type = str(agent_status["settings"].get("model_type", "local") or "local").strip().lower()
+        plan_type = str(agent_status["settings"].get("planner_model_type", "local") or "local").strip().lower()
+        saved_exec_key = get_provider_key("executor", exec_type)
+        saved_plan_key = get_provider_key("planner", plan_type)
+        if saved_exec_key:
+            agent_status["settings"]["api_key"] = saved_exec_key
+        if saved_plan_key:
+            agent_status["settings"]["planner_api_key"] = saved_plan_key
     _sync_llm_runtime_config()
 
 def shutdown_runtime(*, include_console: bool = True) -> None:

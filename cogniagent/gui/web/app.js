@@ -978,15 +978,15 @@ tags: [desktop]
       if (!isCloud) {
         statusHint.textContent = "";
       } else if (savedSettings[role.typeField] === providerId && keySource === "runtime") {
-        statusHint.textContent = "Session API key configured in memory (leave blank to keep current key).";
+        statusHint.textContent = "Saved API key configured (leave blank to keep current key across restarts).";
       } else if (roleKey === "planner" && execProvider === providerId && (hasExecKeyInput || savedSettings.api_key_configured)) {
-        statusHint.textContent = "Sharing session key from Executor (or paste a separate key).";
+        statusHint.textContent = "Sharing saved key from Executor (or paste a separate key).";
       } else if (savedSettings[role.typeField] === providerId && keySource === "shared") {
-        statusHint.textContent = "Sharing session key from Executor (or paste a separate key).";
+        statusHint.textContent = "Sharing saved key from Executor (or paste a separate key).";
       } else if (spec.env_key_available || (savedSettings[role.typeField] === providerId && keySource === "environment")) {
-        statusHint.textContent = "Using environment variable token (paste a key to override for this session).";
+        statusHint.textContent = "Using environment variable token (paste a key to save a separate override).";
       } else {
-        statusHint.textContent = "Required for cloud runs. Kept in memory only and never written to disk.";
+        statusHint.textContent = "Required for cloud runs. Saved encrypted on your local account across restarts.";
       }
     }
     renderModelPresetChips(roleKey, providerId);

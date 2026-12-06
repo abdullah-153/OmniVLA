@@ -439,7 +439,7 @@
           <header class="utility-header"><div><button class="icon-button back-to-chat" type="button" aria-label="Back to chat"><svg><use href="#i-back" /></svg></button><h1 id="settings-title">Settings</h1></div></header>
           <form class="settings-form" id="settings-form">
             <section class="settings-section" id="model-provider-settings">
-              <div><h2>Model &amp; Cloud Providers</h2><p>Choose separate local or cloud inference providers for execution (screen &amp; actions) and planning (chat &amp; reasoning). API keys stay in memory only.</p></div>
+              <div><h2>Model &amp; Cloud Providers</h2><p>Choose separate local or cloud inference providers for execution (screen &amp; actions) and planning (chat &amp; reasoning). API keys are encrypted locally on your user account.</p></div>
               <div class="settings-fields">
                 <div class="provider-role-card" id="executor-provider-card">
                   <div class="provider-role-head">
@@ -460,9 +460,9 @@
                   <div class="model-presets" id="model-preset-chips" hidden></div>
                   <div class="cloud-provider-fields" id="cloud-provider-fields" hidden>
                     <label class="select-field">
-                      <span>API key (session only)</span>
+                      <span>API key</span>
                       <input id="provider-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Paste provider token or API key" />
-                      <small class="field-hint" id="api-key-status">API keys are kept in memory only and never written to disk.</small>
+                      <small class="field-hint" id="api-key-status">Encrypted locally on your Windows account and saved across restarts.</small>
                     </label>
                     <label class="select-field">
                       <span>Custom endpoint URL (optional)</span>
@@ -495,9 +495,9 @@
                   <div class="model-presets" id="planner-preset-chips" hidden></div>
                   <div class="cloud-provider-fields" id="planner-cloud-fields" hidden>
                     <label class="select-field">
-                      <span>API key (session only)</span>
+                      <span>API key</span>
                       <input id="planner-api-key" type="password" maxlength="1024" autocomplete="off" placeholder="Optional if same provider as Executor" />
-                      <small class="field-hint" id="planner-api-key-status">API keys are kept in memory only and never written to disk.</small>
+                      <small class="field-hint" id="planner-api-key-status">Encrypted locally on your Windows account and saved across restarts.</small>
                     </label>
                     <label class="select-field">
                       <span>Custom endpoint URL (optional)</span>
