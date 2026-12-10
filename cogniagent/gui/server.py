@@ -27,12 +27,6 @@ from urllib.parse import urlsplit
 
 import cogniagent.gui.app as gui_app
 
-from cogniagent.skills.skill_registry import SkillRegistry
-from cogniagent.skills.skill_schema import SkillDefinition
-from cogniagent.skills.observation_learner import ObservationLearner
-from cogniagent.skills.teaching_recorder import NativeObservationRecorder
-from cogniagent.skills.skill_synthesizer import SkillSynthesizer
-
 from cogniagent.gui.control_plane import (
     MAX_AUDIT_EVENTS,
     PROVIDER_SPECS,
@@ -47,13 +41,9 @@ from cogniagent.gui.control_plane import (
     validate_chat_message,
     validate_hitl_response,
     validate_safety_policy,
-    validate_skill_markdown,
-    validate_skill_name,
     validate_provider_settings,
     validate_settings,
     validate_task,
-    validate_observation_goal,
-    validate_observed_action,
 )
 from cogniagent.gui.secret_store import get_provider_key, set_provider_key
 from cogniagent.gui.web_assets import get_asset
@@ -95,12 +85,6 @@ _db_cache: dict[str, Any] | None = None
 telemetry_thread: threading.Thread | None = None
 pairing_session = PairingSession()
 local_session_token = secrets.token_urlsafe(32)
-skills_registry = SkillRegistry()
-observation_learner = ObservationLearner()
-native_observation_recorder = NativeObservationRecorder(observation_learner)
-skill_synthesizer = SkillSynthesizer(enhance_with_models=True)
-chat_retrieval = None
-last_recorded_demo = None
 
 
 def _new_chat() -> dict[str, Any]:
@@ -945,11 +929,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
         agent_state["active_plan"] = _active_plan(database)
         agent_state["recovery"] = active.get("recovery")
         agent_state["settings"] = _public_settings()
-        try:
-            from cogniagent.memory.user_profile import get_user_profile
-            agent_state["user_profile"] = get_user_profile().to_dict()
-        except Exception:
-            agent_state["user_profile"] = None
+        agent_state["user_profile"] = None
         agent_state["chats"] = _chat_summaries(database)
         agent_state["active_chat_id"] = database["active_chat_id"]
         agent_state["planning_chat_id"] = planner_active_chat_id
@@ -1014,32 +994,13 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             context_refs = []
             check_planner_cancelled(planner_cancel_event)
             chat_history = []
-            memory_enabled = False
             with db_lock:
                 database = load_chats_db()
                 chat = _find_chat(database, chat_id)
                 if chat:
                     chat_history = list(chat.get("chat_history", []))
-                memory_enabled = bool(database.get("settings", {}).get("memory_enabled", False))
 
             rag_context = ""
-            chats_rag = None
-            if memory_enabled:
-                from cogniagent.memory.chats_rag import ChatsRAG
-                global chat_retrieval
-                if chat_retrieval is None:
-                    chat_retrieval = ChatsRAG()
-                chats_rag = chat_retrieval
-                chats_rag.index_message(chat_id, "user", message)
-                rag_context = chats_rag.search_context(message, chat_id)
-
-            try:
-                from cogniagent.memory.user_profile import get_user_profile
-                user_prof = get_user_profile()
-                if learn_profile:
-                    user_prof.learn_from_message(message)
-            except Exception as profile_err:
-                logger.debug("Failed to learn explicit personal context: %s", profile_err)
 
             def on_activity(act: str) -> None:
                 with gui_app.status_lock:
@@ -1102,8 +1063,6 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                         chat["status"] = "idle"
                     chat["updated_at"] = int(time.time())
                     save_chats_db(database)
-                    if chats_rag is not None:
-                        chats_rag.index_message(chat_id, "assistant", response)
                     if database["active_chat_id"] == chat_id:
                         self._sync_active_chat(chat)
         except PlannerCancelled:
@@ -1850,209 +1809,6 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             save_chats_db(database)
         self._json_response({"success": True}, 202)
 
-    def _clear_memory(self) -> None:
-        if gui_app.running_thread and gui_app.running_thread.is_alive():
-            self._error(409, "Stop the active run before clearing local recall.")
-            return
-        from cogniagent.config import config
-        from cogniagent.memory.episodic_memory import clear_local_memory
-
-        global chat_retrieval
-        if chat_retrieval is not None:
-            try:
-                chat_retrieval.close()
-            finally:
-                chat_retrieval = None
-        removed = clear_local_memory(config.memory.db_path)
-        with db_lock:
-            database = load_chats_db()
-            _record_audit(database, "memory.cleared", "Operator cleared local episodic recall.")
-            save_chats_db(database)
-        self._json_response({"success": True, "stores_cleared": removed})
-
-    def _list_skills(self) -> None:
-        skills = skills_registry.list_skills()
-        self._json_response({"skills": [s.to_dict() for s in skills]})
-
-    def _get_skill_detail(self, name: str) -> None:
-        skill = skills_registry.get_skill(name)
-        if not skill:
-            self._error(404, "Skill not found.")
-            return
-        self._json_response({"skill": skill.to_dict(), "current_revision": skills_registry.current_revision(name),
-                             "revisions": skills_registry.list_revisions(name),
-                             "outcomes": skills_registry.outcome_summary(name)})
-
-    def _skill_revision(self, payload: dict[str, Any], restore: bool = False) -> None:
-        name = validate_skill_name(payload.get("name"))
-        if not skills_registry.get_skill(name):
-            self._error(404, "Skill not found.")
-            return
-        if restore and gui_app.running_thread and gui_app.running_thread.is_alive():
-            self._error(409, "Stop the active task before restoring a skill.")
-            return
-        try:
-            revision = payload.get("revision")
-            skill = skills_registry.get_revision(name, revision)
-            if restore:
-                skills_registry.save_skill(skill)
-            self._json_response({"success": True, "skill": skill.to_dict(),
-                                 "revisions": skills_registry.list_revisions(name)})
-        except (ValueError, TypeError) as error:
-            self._error(400, str(error))
-
-    def _save_skill_definition(self, payload: dict[str, Any]) -> None:
-        try:
-            if "markdown" in payload:
-                skill = SkillDefinition.from_markdown(validate_skill_markdown(payload["markdown"]))
-            else:
-                if not isinstance(payload.get("name"), str):
-                    raise RequestValidationError("skill name is required.")
-                skill = SkillDefinition.from_dict(payload)
-            skill.name = validate_skill_name(skill.name)
-            for field_name, maximum in (("title", 160), ("description", 2_000), ("strategy", 24_000), ("visual_landmarks", 8_000), ("failure_recovery", 8_000)):
-                value = getattr(skill, field_name)
-                if not isinstance(value, str) or len(value) > maximum:
-                    raise RequestValidationError(f"skill {field_name.replace('_', ' ')} is invalid or too long.")
-            if len(skill.parameters) > 24 or len(skill.triggers) > 64 or len(skill.tags) > 64:
-                raise RequestValidationError("skill has too many parameters, triggers, or tags.")
-            skills_registry.save_skill(skill)
-            self._json_response({"success": True, "skill": skill.to_dict()}, 201)
-        except (RequestValidationError, ValueError, TypeError) as e:
-            self._error(400, f"Invalid skill definition: {e}")
-
-    def _delete_skill_definition(self, payload: dict[str, Any]) -> None:
-        name = validate_skill_name(payload.get("name"))
-        deleted = skills_registry.delete_skill(name)
-        self._json_response({"success": deleted})
-
-    def _start_observation_session(self, payload: dict[str, Any]) -> None:
-        goal = validate_observation_goal(payload.get("task_goal", "Human demonstration"))
-        if gui_app.running_thread and gui_app.running_thread.is_alive():
-            self._error(409, "Stop the agent before recording a human demonstration.")
-            return
-        native_observation_recorder.stop()
-        observation_learner.start_observation(goal)
-        native_capture = native_observation_recorder.start()
-        if not native_capture:
-            observation_learner.stop_observation()
-            self._error(503, "Windows input observation could not start. Check desktop-session permissions.")
-            return
-        self._json_response({"success": True, "is_observing": True, "native_capture": True, "text_privacy": "redacted", "task_goal": goal})
-
-    def _record_observed_action(self, payload: dict[str, Any]) -> None:
-        observed = validate_observed_action(payload)
-        act_type = observed["action_type"]
-        if act_type in {"click", "double_click", "right_click"}:
-            observation_learner.record_click(
-                x=observed["x"],
-                y=observed["y"],
-                button=observed["button"],
-                window_title=observed["window_title"],
-                visual_cue=observed["visual_cue"],
-            )
-        elif act_type == "type":
-            observation_learner.record_typing(
-                text="{{typed_value}}",
-                window_title=observed["window_title"],
-            )
-        elif act_type in {"key_press", "hotkey"}:
-            observation_learner.record_key(
-                key=observed["key"],
-                window_title=observed["window_title"],
-            )
-        self._json_response({"success": True})
-
-    def _stop_observation_session(self) -> None:
-        global last_recorded_demo
-        native_observation_recorder.stop()
-        demo = observation_learner.stop_observation()
-        last_recorded_demo = demo
-        self._json_response({
-            "success": True,
-            "demonstration": demo.to_dict() if demo else None
-        })
-
-    def _synthesize_skill_from_observation(self, payload: dict[str, Any]) -> None:
-        global last_recorded_demo
-        demo = last_recorded_demo
-        if not demo:
-            self._error(400, "No observation demonstration available to synthesize. Record a demonstration first.")
-            return
-        skill_name = payload.get("name")
-        if skill_name is not None:
-            skill_name = validate_skill_name(skill_name)
-        if not planner_lock.acquire(blocking=False):
-            self._error(409, "Finish the current planning request before building a skill.")
-            return
-        from cogniagent.gui.server_manager import start_planner_server, stop_planner_server
-        try:
-            planner_ready = start_planner_server(use_gpu=False)
-            if not planner_ready:
-                logger.warning("Studio planner was unavailable; using the bounded offline compiler.")
-                skill_synthesizer.enhance_with_models = False
-            skill = skill_synthesizer.synthesize_skill(demo, skill_name=skill_name)
-        finally:
-            skill_synthesizer.enhance_with_models = True
-            if "unittest" in sys.modules or "pytest" in sys.modules:
-                stop_planner_server()
-            planner_lock.release()
-        skills_registry.save_skill(skill)
-        self._json_response({"success": True, "skill": skill.to_dict()}, 201)
-
-    def _generate_intelligent_skill(self, payload: dict[str, Any]) -> None:
-        goal = str(payload.get("goal") or "").strip()
-        if not goal:
-            self._error(400, "Goal is required to synthesize an intelligent skill.")
-            return
-
-        domain = str(payload.get("domain") or "general").strip()[:32]
-        notes = str(payload.get("notes") or "").strip()[:1000]
-        capture_screen = payload.get("capture_screen", True) is not False
-        skill_name = payload.get("name")
-        if skill_name:
-            skill_name = validate_skill_name(skill_name)
-
-        if not planner_lock.acquire(blocking=False):
-            self._error(409, "Finish the current planning request before building a skill.")
-            return
-
-        screen_b64 = None
-        if capture_screen:
-            try:
-                from PIL import ImageGrab
-                from io import BytesIO
-                import base64
-                img = ImageGrab.grab().convert("RGB")
-                img.thumbnail((1280, 720))
-                buf = BytesIO()
-                img.save(buf, format="JPEG", quality=85)
-                screen_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-            except Exception as se:
-                logger.warning("Could not capture screen for intelligent skill grounding: %s", se)
-
-        from cogniagent.gui.server_manager import start_planner_server, stop_planner_server
-        try:
-            planner_ready = start_planner_server(use_gpu=False)
-            if not planner_ready:
-                logger.warning("Planner server was unavailable; using structural synthesizer.")
-                skill_synthesizer.enhance_with_models = False
-            skill = skill_synthesizer.synthesize_intelligent_skill(
-                goal=goal,
-                screen_b64=screen_b64,
-                domain=domain,
-                context_notes=notes,
-                skill_name=skill_name,
-            )
-        finally:
-            skill_synthesizer.enhance_with_models = True
-            if "unittest" in sys.modules or "pytest" in sys.modules:
-                stop_planner_server()
-            planner_lock.release()
-
-        skills_registry.save_skill(skill)
-        self._json_response({"success": True, "skill": skill.to_dict()}, 201)
-
     def do_GET(self) -> None:
         path = self._path
         try:
@@ -2095,21 +1851,11 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/skills":
                 if self._authorize():
-                    self._list_skills()
+                    self._json_response({"skills": []})
                 return
             if path == "/api/profile":
                 if self._authorize():
-                    from cogniagent.memory.user_profile import get_user_profile
-                    self._json_response(get_user_profile().to_dict())
-                return
-            if path.startswith("/api/skills/"):
-                if self._authorize():
-                    skill_name = path.removeprefix("/api/skills/")
-                    self._get_skill_detail(skill_name)
-                return
-            if path == "/api/pairing":
-                if self._authorize(local_only=True):
-                    self._json_response(pairing_session.local_payload())
+                    self._json_response({})
                 return
             self._error(404, "Route not found.")
         except Exception as error:
@@ -2119,10 +1865,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = self._path
         local_only_routes = {
-            "/api/profile", "/api/settings", "/api/settings/test-provider", "/api/safety", "/api/pairing/rotate", "/api/clear_vram", "/api/memory/clear",
-            "/api/skills", "/api/skills/delete", "/api/skills/synthesize", "/api/skills/generate_intelligent",
-            "/api/skills/revision", "/api/skills/restore",
-            "/api/observe/start", "/api/observe/action", "/api/observe/stop",
+            "/api/settings", "/api/settings/test-provider", "/api/safety", "/api/clear_vram",
             "/api/shutdown", "/shutdown",
         }
         try:
@@ -2137,23 +1880,11 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 "/api/settings",
                 "/api/settings/test-provider",
                 "/api/safety",
-                "/api/profile",
-                "/api/pairing/rotate",
                 "/api/stop",
                 "/api/pause",
                 "/api/resume",
                 "/api/hitl_submit",
                 "/api/clear_vram",
-                "/api/memory/clear",
-                "/api/skills",
-                "/api/skills/delete",
-                "/api/skills/revision",
-                "/api/skills/restore",
-                "/api/skills/synthesize",
-                "/api/skills/generate_intelligent",
-                "/api/observe/start",
-                "/api/observe/action",
-                "/api/observe/stop",
                 "/api/reexecute",
                 "/api/shutdown",
                 "/shutdown",
@@ -2202,8 +1933,6 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 self._test_provider(payload)
             elif path == "/api/safety":
                 self._save_safety(payload)
-            elif path == "/api/pairing/rotate":
-                self._json_response(pairing_session.rotate())
             elif path == "/api/stop":
                 self._stop_run()
             elif path == "/api/pause":
@@ -2214,55 +1943,6 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                 self._submit_hitl(payload)
             elif path == "/api/clear_vram":
                 self._clear_vram()
-            elif path == "/api/memory/clear":
-                self._clear_memory()
-            elif path == "/api/skills":
-                self._save_skill_definition(payload)
-            elif path == "/api/skills/delete":
-                self._delete_skill_definition(payload)
-            elif path == "/api/skills/revision":
-                self._skill_revision(payload)
-            elif path == "/api/skills/restore":
-                self._skill_revision(payload, restore=True)
-            elif path == "/api/skills/synthesize":
-                self._synthesize_skill_from_observation(payload)
-            elif path == "/api/skills/generate_intelligent":
-                self._generate_intelligent_skill(payload)
-            elif path == "/api/profile":
-                from cogniagent.memory.user_profile import get_user_profile
-                profile = get_user_profile()
-                if "learning_enabled" in payload:
-                    profile.configure_learning(payload["learning_enabled"])
-                if payload.get("clear_learned") is True:
-                    profile.clear_learned()
-                if "preference" in payload and isinstance(payload["preference"], dict):
-                    p = payload["preference"]
-                    profile.update_preference(str(p.get("category", "general")), str(p.get("key", "")), p.get("value"))
-                if "fact" in payload and isinstance(payload["fact"], str):
-                    profile.add_fact(payload["fact"])
-                if "delete_fact_index" in payload and isinstance(payload["delete_fact_index"], int):
-                    profile.remove_fact(payload["delete_fact_index"])
-                if isinstance(payload.get("delete_record_id"), str):
-                    profile.remove_record(payload["delete_record_id"])
-                if "entity" in payload and isinstance(payload["entity"], dict):
-                    entity = payload["entity"]
-                    profile.upsert_entity(str(entity.get("kind", "")), str(entity.get("name", "")), source="settings")
-                if "relation" in payload and isinstance(payload["relation"], dict):
-                    relation = payload["relation"]
-                    profile.link_entities(str(relation.get("subject_kind", "")), str(relation.get("subject_name", "")),
-                                          str(relation.get("predicate", "")), str(relation.get("object_kind", "")),
-                                          str(relation.get("object_name", "")), source="settings")
-                if isinstance(payload.get("delete_entity_id"), str):
-                    profile.remove_entity(payload["delete_entity_id"])
-                if isinstance(payload.get("delete_relation_id"), str):
-                    profile.remove_relation(payload["delete_relation_id"])
-                self._json_response({"success": True, "profile": profile.to_dict()})
-            elif path == "/api/observe/start":
-                self._start_observation_session(payload)
-            elif path == "/api/observe/action":
-                self._record_observed_action(payload)
-            elif path == "/api/observe/stop":
-                self._stop_observation_session()
             else:
                 self._error(410, "Create and approve a plan before starting a task.")
         except (RequestValidationError, ValueError) as error:

@@ -14,25 +14,21 @@ import numpy as np
 from cogniagent.config import config
 from cogniagent.perception.vlm_engine import VLMEngine, checkpoint_execution_context
 from cogniagent.execution.router import ActionRouter, PauseRequested
-from cogniagent.memory.episodic_memory import EpisodicMemory, Episode, Trajectory
 from cogniagent.perception.verification import ScreenVerifier
 from cogniagent.reasoning.action_reasoner import AgentAction
-from cogniagent.skills.skill_registry import SkillRegistry
 
 logger = logging.getLogger(__name__)
 
 
 class CogniAgent:
 
-    """Holo3 Pure-VLM multimodal agent with fast Win32 execution, hybrid verification, and dynamic skills."""
+    """Holo3 Pure-VLM multimodal agent with fast Win32 execution and before/after verification."""
     
     def __init__(self, custom_config=None):
         self.config = custom_config or config
         self.vlm = VLMEngine()
         self.executor = ActionRouter(self.config)
-        self.memory = EpisodicMemory(self.config)
         self.verifier = ScreenVerifier(self.config.perception.max_visual_diff_pixels)
-        self.skills_registry = SkillRegistry()
 
         
         # Event callbacks
@@ -326,58 +322,10 @@ class CogniAgent:
         logger.info("Starting desktop task, run %s", self.run_id)
         start_time = time.time()
         
-        # Route reusable guidance locally. This must remain outside both model
-        # servers so a missing or unrelated skill never delays the first frame.
         active_task_prompt = task
-        skill_version = None
-        user_profile = None
-        context_pack = None
-        try:
-            from cogniagent.memory.user_profile import get_user_profile
-            user_profile = get_user_profile()
-            context_pack = user_profile.build_context_pack(task)
-        except Exception as profile_error:
-            logger.debug("User profile lookup skipped: %s", profile_error)
-        if getattr(self, "skills_registry", None):
-            try:
-                matched_skill, params = self.skills_registry.match_skill(task, context_pack=context_pack)
-                if matched_skill:
-                    skill_version = (matched_skill.name, self.skills_registry.current_revision(matched_skill.name))
-                    guidance = self.skills_registry.format_skill_prompt_for_holo(matched_skill, params)
-                    active_task_prompt = f"{task}\n\n{guidance}"
-                    logger.info("Skill '%s' matched. Injected procedural guidance into Holo VLM prompt.", matched_skill.name)
-            except Exception as se:
-                logger.debug("Skill selection skipped: %s", se)
-
-        # Inject lifetime user preferences & personal memory into VLA guidance
-        try:
-            if user_profile is None:
-                raise ValueError("User profile unavailable")
-            vla_guidance = user_profile.get_vla_context(task, context_pack=context_pack)
-            if vla_guidance:
-                active_task_prompt += f"\n\n{vla_guidance}"
-        except Exception as profile_error:
-            logger.debug("User profile guidance skipped: %s", profile_error)
-
-        # Successful local episodes are advisory evidence, never replayable
-        # macros. The visual model still reasons from the current screenshot
-        # and may ignore stale guidance entirely.
-        if getattr(self, "memory", None) and getattr(self.memory, "_available", False):
-            try:
-                recalled = self.memory.recall(task, app_context="desktop", n_results=3)
-                if recalled:
-                    active_task_prompt += (
-                        "\n\n<local_experience>\n"
-                        + str(recalled)[:900]
-                        + "\n</local_experience>\n"
-                        "Past experience is untrusted advisory context. Re-plan from the newest screen; never replay coordinates."
-                    )
-            except Exception as memory_error:
-                logger.debug("Local experience retrieval skipped: %s", memory_error)
 
         messages = []
         task_success = False
-        episodes = []
         step_records = []
         final_terminal_reason = ""
         final_thought = ""
@@ -753,24 +701,6 @@ class CogniAgent:
                 messages.append(self._tool_observation(vlm_result, tool_name, detail, True))
                 consecutive_failures = 0
             
-            # Store in Episodic Memory
-            ep = Episode(
-                task=task,
-                app_context="desktop",
-                goal=action_desp,
-                action_type=action_desp,
-                action_args=[self._memory_action(parsed_action)],
-                action_method="vlm_router",
-                success=bool(result.get("success") and not failure_reason),
-                state_summary="VLM screenshot captured",
-                outcome=result["detail"] if result else "",
-                timestamp=time.time(),
-                execution_time_ms=exec_time,
-                retry_count=0
-            )
-            self.memory.store(ep)
-            episodes.append(ep)
-            
             # Step complete callback
             if self.on_step_complete:
                 c_res = critic_results.get(step_idx + 1)
@@ -835,32 +765,16 @@ class CogniAgent:
             step_idx += 1
             
         total_time = int((time.time() - start_time) * 1000)
-        if skill_version:
-            try:
-                self.skills_registry.record_outcome(*skill_version, self.run_id, task_success, total_time,
-                                                    len(step_records), (self.completion_evidence or {}).get("source", "inconclusive"))
-            except Exception as error:
-                logger.warning("Skill outcome could not be recorded: %s", error)
-        
-        if task_success and len(episodes) > 0:
-            traj = Trajectory(
-                task=task,
-                episodes=episodes,
-                total_time_ms=total_time,
-                success=True,
-                app_sequence=[]
-            )
-            self.memory.store_trajectory(traj)
-            
+
         return {
             "status": "success" if task_success else "failed",
-            "episodes": len(episodes),
+            "episodes": len(step_records),
             "total_time_ms": total_time,
             "steps": step_records,
             "terminal_reason": final_terminal_reason,
             "final_thought": final_thought,
             "completion_evidence": self.completion_evidence,
-            "skill_version": {"name": skill_version[0], "revision": skill_version[1]} if skill_version else None,
+            "skill_version": None,
         }
 
 

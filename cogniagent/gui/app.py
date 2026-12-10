@@ -832,23 +832,9 @@ def execute_agent_task(task, run_policy=None):
                         c["chat_history"].append({"role": "assistant", "kind": "run_result", "content": summary,
                                                   "completion_evidence": result.get("completion_evidence")})
                         save_chats_db(db)
-                        try:
-                            from cogniagent.memory.user_profile import get_user_profile
-                            get_user_profile().learn_from_task(user_intent, steps_executed, status, summary)
-                        except Exception as profile_learn_err:
-                            logging.debug("User profile habit reinforcement skipped: %s", profile_learn_err)
                         break
         except Exception as dbe:
             logging.error(f"Failed to update chat status in DB: {dbe}")
-
-        # Send native Windows desktop notification upon task completion
-        try:
-            from cogniagent.tools.notifications import send_notification
-            notif_title = "OmniVLA Task Complete" if status == "success" else "OmniVLA Task Needs Attention"
-            notif_msg = f"{user_intent[:60] if user_intent else task[:60]}\nStatus: {status.upper()}"
-            send_notification(notif_title, notif_msg)
-        except Exception as notif_err:
-            logging.debug("Task completion notification skipped: %s", notif_err)
 
         with status_lock:
             agent_status["status"] = "done" if status == "success" else "failed"

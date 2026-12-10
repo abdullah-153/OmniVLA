@@ -78,8 +78,8 @@
             <span class="state-dot" id="local-state-dot" data-state="starting"></span>
             <span id="local-state-label">Checking</span>
           </div>
-          <button class="sidebar-link" id="open-skills" type="button"><svg><use href="#i-spark" /></svg><span>Skills Studio</span></button>
-          <button class="sidebar-link" id="open-settings" type="button"><svg><use href="#i-settings" /></svg><span>Settings &amp; Memory</span></button>
+          <button class="sidebar-link" id="open-skills" type="button" hidden><svg><use href="#i-spark" /></svg><span>Skills Studio</span></button>
+          <button class="sidebar-link" id="open-settings" type="button"><svg><use href="#i-settings" /></svg><span>Settings</span></button>
         </div>
       </aside>
 
@@ -518,8 +518,8 @@
               </div>
             </section>
             <section class="settings-section"><div><h2>Execution</h2><p>Choose when tasks may begin and keep them bounded.</p></div><div class="settings-fields"><label class="select-field"><span>Before a task starts</span><div class="select-wrap"><select id="safety-mode"><option value="supervised">Review the plan</option><option value="autonomous">Start immediately</option></select><svg class="select-chevron" aria-hidden="true"><use href="#i-chevron-down" /></svg></div></label><label class="toggle-row"><span><strong>Require plan approval</strong><small>Review every plan before the first action.</small></span><input id="require-plan-approval" type="checkbox" /></label></div></section>
-            <section class="settings-section"><div><h2>Privacy</h2><p>Choose what this device keeps after a task finishes.</p></div><div class="settings-fields"><label class="toggle-row"><span><strong>Conversation recall</strong><small>Use redacted local history to help with later chats.</small></span><input id="memory-enabled" type="checkbox" /></label><label class="toggle-row"><span><strong>Record execution video</strong><small>Save a local video of each task. Off by default.</small></span><input id="enable-recording" type="checkbox" /></label><button class="danger-button" id="clear-memory" type="button">Clear conversation recall</button></div></section>
-            <section class="settings-section">
+            <section class="settings-section" hidden><div><h2>Privacy</h2><p>Choose what this device keeps after a task finishes.</p></div><div class="settings-fields"><label class="toggle-row"><span><strong>Conversation recall</strong><small>Use redacted local history to help with later chats.</small></span><input id="memory-enabled" type="checkbox" /></label><label class="toggle-row"><span><strong>Record execution video</strong><small>Save a local video of each task. Off by default.</small></span><input id="enable-recording" type="checkbox" /></label><button class="danger-button" id="clear-memory" type="button">Clear conversation recall</button></div></section>
+            <section class="settings-section" hidden>
               <div><h2>Personal Agent Memory</h2><p>Lifetime user profile and habits automatically injected into planning and execution.</p></div>
               <div class="settings-fields">
                 <label class="select-field"><span>Primary email address</span><input id="pref-email-account" type="email" placeholder="Your email address" /></label>
@@ -535,8 +535,8 @@
                 </div>
               </div>
             </section>
-            <section class="settings-section"><div><h2>Personal learning</h2><p>Remember explicit preferences and retrieve relevant context for future tasks.</p></div><div class="settings-fields"><label class="toggle-row"><span>Learn personal context from my messages and completed tasks</span><input id="personal-learning" type="checkbox" /></label><p id="memory-summary"></p><button id="clear-personal-memory" class="danger-button" type="button">Forget learned context</button><details><summary>Memory sources</summary><ul id="memory-provenance"></ul></details><details><summary>People, projects, and documents</summary><ul id="memory-entities"></ul><ul id="memory-relations"></ul></details></div></section>
-            <section class="settings-section" id="pairing-settings"><div><h2>Companion access</h2><p>Pair a browser on your trusted local network.</p></div><div class="settings-fields"><button id="pairing-show" class="secondary-button" type="button">Create pairing code</button><p id="pairing-details" aria-live="polite"></p><label class="toggle-row"><span>Allow paired devices to control tasks</span><input id="remote-control" type="checkbox" /></label></div></section>
+            <section class="settings-section" hidden><div><h2>Personal learning</h2><p>Remember explicit preferences and retrieve relevant context for future tasks.</p></div><div class="settings-fields"><label class="toggle-row"><span>Learn personal context from my messages and completed tasks</span><input id="personal-learning" type="checkbox" /></label><p id="memory-summary"></p><button id="clear-personal-memory" class="danger-button" type="button">Forget learned context</button><details><summary>Memory sources</summary><ul id="memory-provenance"></ul></details><details><summary>People, projects, and documents</summary><ul id="memory-entities"></ul><ul id="memory-relations"></ul></details></div></section>
+            <section class="settings-section" id="pairing-settings" hidden><div><h2>Companion access</h2><p>Pair a browser on your trusted local network.</p></div><div class="settings-fields"><button id="pairing-show" class="secondary-button" type="button">Create pairing code</button><p id="pairing-details" aria-live="polite"></p><label class="toggle-row"><span>Allow paired devices to control tasks</span><input id="remote-control" type="checkbox" /></label></div></section>
             <section class="settings-section"><div><h2>App health</h2><p>Work stays on this computer. Restart OmniVLA only if tasks stop responding.</p></div><div class="settings-fields"><div class="service-state"><span class="state-dot" id="settings-service-dot"></span><strong id="settings-service-label">Checking</strong></div><button class="secondary-button" id="restart-models" type="button"><svg><use href="#i-retry" /></svg><span>Restart OmniVLA</span></button></div></section>
             <div class="settings-save"><span id="settings-save-state"></span><button class="primary-button" type="submit">Save settings</button></div>
           </form>
