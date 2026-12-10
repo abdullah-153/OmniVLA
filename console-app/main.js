@@ -100,9 +100,15 @@ function createWindow() {
 
 // Window control IPC channels
 ipcMain.handle('window:control', (event, action) => {
-  if (!win || !['minimize', 'maximize', 'close'].includes(action)) return;
+  if (!win || !['minimize', 'maximize', 'restore', 'close'].includes(action)) return;
   if (action === 'minimize') {
     win.minimize();
+    return;
+  }
+  if (action === 'restore') {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
     return;
   }
   if (action === 'maximize') {

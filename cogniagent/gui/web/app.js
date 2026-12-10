@@ -86,7 +86,11 @@ tags: [desktop]
     const readOnly = data.access?.is_local === false && !data.access?.remote_control_enabled;
     card.querySelectorAll("button, input").forEach(control => { control.disabled = readOnly; });
     if (readOnly) $("intervention-error").textContent = "Read-only companion. Respond on the desktop.";
-    if (changed) { $("intervention-input").value = ""; if (!readOnly) $("intervention-error").textContent = ""; }
+    if (changed) {
+      $("intervention-input").value = "";
+      if (!readOnly) $("intervention-error").textContent = "";
+      window.desktopAPI?.windowControl?.("restore");
+    }
   }
   async function answerIntervention(response) {
     if (!pendingIntervention) return;
@@ -95,6 +99,7 @@ tags: [desktop]
       await api("/api/hitl_submit", { method: "POST", body: request });
       $("intervention-input").value = "";
       $("intervention-card").hidden = true;
+      if (response !== "deny") window.desktopAPI?.windowControl?.("minimize");
       await fetchStatus();
     } catch (error) { $("intervention-error").textContent = error.message; }
   }
@@ -1416,6 +1421,7 @@ tags: [desktop]
       } });
       document.body.classList.remove("execution-closed");
       await fetchStatus();
+      window.desktopAPI?.windowControl?.("minimize");
     } catch (error) { toast(error.message, true); }
     finally { setBusy($("run-plan"), false); }
   }
